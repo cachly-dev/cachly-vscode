@@ -195,12 +195,12 @@ The canonical command-to-capability map for this extension is generated from
 
 The extension is **free forever**. It connects to your cachly Brain:
 
-| Plan | Price | People | Storage |
-|------|-------|--------|---------|
-| **Free** | €0 | 1 | 25 MB |
-| **Solo** | €9.90/month | 1 | 200 MB |
-| **Team** | €49/month | up to 5 | 900 MB |
-| **Business** | €199/month | up to 20, with SSO | 7 GB |
+| Plan | Price | People |
+|------|-------|--------|
+| **Free** | €0 | 1 person, one Brain, 500 recalls a month |
+| **Solo** | €9.90/month | 1 person |
+| **Team** | €9 per seat/month | from 3 seats |
+| **Business** | €19 per seat/month | from 10 seats, with SSO |
 
 Yearly prices and current limits: [cachly.dev/pricing](https://cachly.dev/pricing).
 
