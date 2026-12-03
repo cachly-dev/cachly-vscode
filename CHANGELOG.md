@@ -2,6 +2,11 @@
 
 ---
 
+## [0.13.2] – 2026-12-03 — *"Inbox messages stay out of your lesson block"*
+
+- **The bundled Claude Code hook no longer shows messages between AI tools as lessons.** They arrive only through the 📬 block. Same hook as `@cachly-dev/mcp-server` 0.13.0.
+- No change to commands, settings or the rule check.
+
 ## [0.13.1] – 2026-12-03 — *"Messages from your other AI tools reach every open session"*
 
 - **The bundled Claude Code hook keeps the inbox read state per session.** Until 0.13.0 one pointer per machine decided: with several Claude Code sessions open, only the first to ask saw a message. Now every running session sees each message once, marked "also shown in N other sessions". Same hook as `@cachly-dev/mcp-server` 0.12.0.
