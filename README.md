@@ -3,9 +3,9 @@
 > **Explain it once. Every AI knows it.**  
 > The bug you fixed. Why you chose Postgres. The deploy step that always breaks — and everything your teammates learned. cachly keeps your project's rules, decisions and fixes, so they stay when someone leaves the team and every AI tool reads them. Claude and ChatGPT remember your preferences; cachly keeps what your project has learned.
 >
-> **This extension puts that knowledge in front of you.** Lesson count live in the status bar, a Brain Health panel showing what it knows, Ambient Learning that stores patterns while you code, and Team Brain awareness so what one person learns reaches everyone.
+> **Instant value from second 1 — even before signing in.** Open any repo with `CLAUDE.md`, `.cursorrules`, `AGENTS.md`, `SKILL.md` or `copilot-instructions.md` and the built-in offline scanner highlights leaked secrets, hidden prompt injections, invisible Unicode and dead paths with zero network calls.
 >
-> **Sign in once, then it runs.** On first start the extension opens your browser once: sign in with GitHub, Google or e-mail. A new account gets 14 days of the Solo plan, then continues on Free. No credit card, no key to paste. EU servers, GDPR.
+> **Free forever for solo projects.** Sign in once in the browser (GitHub, Google or e-mail) — Free plan includes 1 Brain and 500 recalls/month with no credit card. Paid Team (€15/seat) and Business (€29/seat, SSO) plans start with a 7-day trial. Hosted in the EU (Germany). By default, no generative AI model reads or rewrites your lessons. A small ranking model in the EU only scores them.
 
 <p align="center">
   <a href="https://marketplace.visualstudio.com/items?itemName=cachly-dev.cachly-brain">
@@ -82,12 +82,20 @@
 ```
 Visible every second you're coding. Click to open the full panel. Zero effort, zero noise.
 
+### 🛡️ Offline AI Rule Security Scanner *(works without login, 0 network calls)*
+Automatically scans `CLAUDE.md`, `.cursorrules`, `AGENTS.md`, `SKILL.md`, and `copilot-instructions.md` locally as you open or edit them — catching leaked secrets (always redacted), hidden HTML comment directives, invisible Unicode Tag/BiDi characters, `--no-verify` hook bypasses, `curl|sh`, and dead file paths right in VS Code's Problems panel with 1-click Quick Fixes.
+
+### 📂 Activity Bar Sidebar & Native Instant MCP
+Open **Cachly Brain** right in the VS Code Activity Bar:
+- **For This File** — matching team lessons & active rule-audit alerts for your open tab
+- **Team Brain** — all lessons with author attribution, severity, and recall count
+- **Quick Actions** — 1-click **Import from Git History**, **Save Selection as Lesson** (also in editor right-click menu), **Invite Teammate (1-command join)**, and **Brain Doctor**
+- **Native MCP Server Provider (VS Code 1.99+)** — registers `https://mcp.cachly.dev/mcp` directly with Copilot Agent Mode, without npx, terminal commands or files added to your repo
+
 ### 🔍 Brain Health Panel
 One click reveals everything:
 - **Lesson count** — total lessons your Brain has stored
 - **Recall count** — how many times your AI retrieved a lesson from the Brain
-- **Storage bar** — % of your tier's storage used at a glance
-- **Brain IQ** — IQ Boost % and Crystal freshness when `brain_doctor` is active
 - **Last session** — timestamp of the most recent Brain interaction
 
 ### 📚 Lessons View
@@ -115,25 +123,18 @@ On workspace open, the extension scans `package.json`, `go.mod`, `requirements.t
 ### 👥 Team Brain — Collective knowledge
 CodeLens and the Brain Health panel show your team's lesson count and author attribution: `👥 3 team lessons · Elena, Tom`. New team member? Their AI arrives pre-briefed from day one. Every fix your team ever solved — available to every AI, forever.
 
-### 💎 Memory Crystal — Instant context delivery
-When a compressed Crystal is loaded at session start, the status bar shows 💎. That's 800+ lessons delivered to your AI instantly. Full context before the first keystroke.
-
-### 🚀 Setup Detection & Sign-in
-If the MCP server isn't connected, the extension detects it and guides you through setup: one sign-in in the browser, then 14 days of the Solo plan, no credit card. One-click start from inside VS Code.
+### 🚀 One-Click Sign-in & Setup
+Click **Connect Brain** in the Cachly Brain sidebar: sign in once in the browser (GitHub, Google or e-mail), free plan with no credit card. Paid Team and Business plans include a 7-day trial.
 
 ---
 
-## Setup in 30 seconds
+## Setup in 20 seconds
 
-**Step 1 — Install this extension** from the Marketplace.
+**Step 1 — Install this extension** from the Marketplace. Your AI rule files (`CLAUDE.md`, `.cursorrules`, `AGENTS.md`) are scanned offline right away.
 
-**Step 2 — Connect your Brain** (if not done yet):
-```bash
-npx @cachly-dev/mcp-server@latest autopilot
-```
-This signs you in, detects your editors (GitHub Copilot, Cursor, Windsurf, etc.), and writes the MCP config automatically.
+**Step 2 — Open the Cachly Brain icon** in the Activity Bar and click **Connect Brain (Free Plan)**.
 
-**Step 3** — Open VS Code. The Brain status bar activates immediately.
+**Step 3 — Optional (other AI tools):** Connect Claude Code, Cursor, JetBrains, Windsurf, Codex, Gemini CLI, Antigravity or Grok Build to the exact same EU Brain anytime with `npx -y @cachly-dev/mcp-server@latest autopilot`.
 
 ---
 

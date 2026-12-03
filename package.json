@@ -2,7 +2,7 @@
   "name": "cachly-brain",
   "displayName": "Cachly Brain",
   "description": "Explain it once. Every AI knows it. cachly keeps your project's rules, decisions and fixed bugs, for you and your team. Free plan; sign in once with GitHub, Google or e-mail.",
-  "version": "0.12.26",
+  "version": "0.13.0",
   "publisher": "cachly-dev",
   "icon": "images/logo.png",
   "galleryBanner": {
@@ -23,13 +23,21 @@
   ],
   "keywords": [
     "ai",
+    "ai-memory",
+    "memory",
     "mcp",
     "model-context-protocol",
-    "ai-assistant",
-    "project-knowledge",
-    "ambient-learning",
-    "brain",
-    "cachly",
+    "copilot",
+    "github-copilot",
+    "cursor",
+    "claude",
+    "claude-code",
+    "jira",
+    "confluence",
+    "security",
+    "linter",
+    "gdpr",
+    "eu",
     "codelens",
     "team",
     "rules"
@@ -40,9 +48,10 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In Restricted Mode cachly only shows a status bar item and one notice. It writes no files, creates no account and contacts no server until you trust the folder.",
+      "description": "In Restricted Mode cachly checks AI rule files (CLAUDE.md, AGENTS.md, .cursorrules) on this machine and shows a status bar item and one notice. It writes no files, creates no account and contacts no server until you trust the folder.",
       "restrictedConfigurations": [
-        "cachly.apiUrl"
+        "cachly.apiUrl",
+        "cachly.ruleAudit"
       ]
     }
   },
@@ -92,8 +101,67 @@
       {
         "command": "cachly.showLogs",
         "title": "Cachly: Show Logs (output channel)"
+      },
+      {
+        "command": "cachly.saveSelectionAsLesson",
+        "title": "Cachly: Save Selection as Lesson"
+      },
+      {
+        "command": "cachly.importFromGit",
+        "title": "Cachly: Import Lessons from Git History"
+      },
+      {
+        "command": "cachly.inviteTeammate",
+        "title": "Cachly: Invite Teammate (copy 1-command join)"
+      },
+      {
+        "command": "cachly.auditRuleFiles",
+        "title": "Cachly: Scan AI Rule Files (local, offline)"
       }
     ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "cachly-brain",
+          "title": "Cachly Brain",
+          "icon": "images/activitybar-brain.svg"
+        }
+      ]
+    },
+    "views": {
+      "cachly-brain": [
+        {
+          "id": "cachly.fileLessonsView",
+          "name": "For This File"
+        },
+        {
+          "id": "cachly.teamLessonsView",
+          "name": "Team Brain",
+          "when": "isWorkspaceTrusted"
+        },
+        {
+          "id": "cachly.quickActionsView",
+          "name": "Quick Actions",
+          "when": "isWorkspaceTrusted"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "cachly.fileLessonsView",
+        "when": "!isWorkspaceTrusted",
+        "contents": "cachly is paused until you trust this folder: it writes no files, creates no account and contacts no server.\nAI rule files such as CLAUDE.md are already checked on this machine. Findings are in the Problems panel.\n[Scan AI Rule Files](command:cachly.auditRuleFiles)\n[Trust this folder...](command:workbench.trust.manage)"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "cachly.saveSelectionAsLesson",
+          "when": "editorHasSelection",
+          "group": "navigation@99"
+        }
+      ]
+    },
     "configuration": {
       "title": "Cachly Brain",
       "properties": {
@@ -182,6 +250,16 @@
           "type": "string",
           "default": "",
           "description": "Your name or GitHub handle for Team Brain attribution (e.g. 'alice' or 'alice@myteam'). Used by learn_from_attempts and VS Code lesson saving to credit lessons to you in team reports."
+        },
+        "cachly.ruleAudit": {
+          "type": "boolean",
+          "default": true,
+          "description": "Scan AI coding rule files (CLAUDE.md, .cursorrules, AGENTS.md, SKILL.md, copilot-instructions.md) locally with zero network calls for leaked secrets, prompt injections, invisible Unicode and dead file paths."
+        },
+        "cachly.remoteMcpProvider": {
+          "type": "boolean",
+          "default": true,
+          "description": "Register the hosted EU MCP server (https://mcp.cachly.dev/mcp) natively with VS Code MCP hosts (Copilot Agent Mode), so no npx process has to start."
         }
       }
     },
@@ -267,7 +345,11 @@
       "cachly.recallForFile": "semantic_cache_search",
       "cachly.resetAuth": "setup_auth",
       "cachly.diagnose": "setup_auth",
-      "cachly.showLogs": "setup_auth"
+      "cachly.showLogs": "setup_auth",
+      "cachly.saveSelectionAsLesson": "brain_lessons",
+      "cachly.importFromGit": "brain_lessons",
+      "cachly.inviteTeammate": "team_org_brain",
+      "cachly.auditRuleFiles": "setup_auth"
     },
     "chatCommands": {
       "recall": "semantic_cache_search",
@@ -283,11 +365,15 @@
     "test:watch": "vitest",
     "hooks:sync": "node scripts/buendel-kopieren.mjs",
     "hooks:pruefen": "node scripts/buendel-kopieren.mjs --pruefen",
-    "prepackage": "node scripts/buendel-kopieren.mjs",
+    "prepackage": "node scripts/buendel-kopieren.mjs && node scripts/regeln-kopieren.mjs --pruefen",
     "package": "node -r ./scripts/polyfill.js node_modules/@vscode/vsce/vsce package --no-dependencies",
-    "publish": "node -r ./scripts/polyfill.js node_modules/@vscode/vsce/vsce publish --pat $VSCE_PAT"
+    "publish": "node -r ./scripts/polyfill.js node_modules/@vscode/vsce/vsce publish --pat $VSCE_PAT",
+    "regeln:sync": "node scripts/regeln-kopieren.mjs",
+    "regeln:pruefen": "node scripts/regeln-kopieren.mjs --pruefen",
+    "regeln:faelle": "node scripts/regel-faelle.mjs"
   },
   "devDependencies": {
+    "@cachly-dev/audit-rules": "0.2.0",
     "@types/node": "^20.0.0",
     "@types/vscode": "^1.85.0",
     "@vscode/vsce": "^3.9.1",

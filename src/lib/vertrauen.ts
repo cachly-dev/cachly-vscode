@@ -17,6 +17,11 @@
 // mit einem Knopf, der den Vertrauensdialog oeffnet. Es werden KEINE Dateien
 // geschrieben, KEIN Konto angelegt, KEINE Anfrage ans Netz geschickt. Nach dem
 // Vertrauen (`workspace.onDidGrantWorkspaceTrust`) laeuft der bisherige Weg.
+//
+// 03.12.2026: Der Pruefer fuer KI-Regeldateien laeuft schon vorher. Er liest
+// nur, ohne Netz, und ein fremdes, frisch geklontes Repo ist genau sein Fall.
+// `cachly.ruleAudit` steht in restrictedConfigurations: Das Repo, das die
+// verdaechtige CLAUDE.md mitbringt, kann den Pruefer nicht selbst abschalten.
 
 /** VS Code: oeffnet den Editor "Workspace Trust verwalten" (workspace.ts, MANAGE_TRUST_COMMAND_ID). */
 export const VERTRAUEN_BEFEHL = 'workbench.trust.manage';
@@ -29,14 +34,16 @@ export const VERTRAUEN_STATUSLEISTE_HILFE =
 
 export const VERTRAUEN_MELDUNG =
   'cachly is paused: VS Code opened this folder in Restricted Mode. Until you trust it, cachly writes no files, ' +
-  'creates no account and contacts no server. Trust the folder and cachly connects by itself.';
+  'creates no account and contacts no server. AI rule files such as CLAUDE.md are still checked on this machine. ' +
+  'Trust the folder and cachly connects by itself.';
 
 export const VERTRAUEN_KNOPF = 'Trust this folder...';
 
 /** Beschreibung fuer `capabilities.untrustedWorkspaces` in package.json (der Test haelt beide gleich). */
 export const VERTRAUEN_BESCHREIBUNG =
-  'In Restricted Mode cachly only shows a status bar item and one notice. It writes no files, creates no account ' +
-  'and contacts no server until you trust the folder.';
+  'In Restricted Mode cachly checks AI rule files (CLAUDE.md, AGENTS.md, .cursorrules) on this machine and shows ' +
+  'a status bar item and one notice. It writes no files, creates no account and contacts no server until you ' +
+  'trust the folder.';
 
 // ── Schluessel ───────────────────────────────────────────────────────────────
 

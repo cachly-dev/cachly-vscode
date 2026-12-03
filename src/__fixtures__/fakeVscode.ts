@@ -40,7 +40,17 @@ function frischerZustand() {
   ordnerHoerer: new Set<() => void>(),
   geoeffnet: [] as string[],
   chatTeilnehmer: [] as string[],
+  /** Offene Textdokumente (workspace.textDocuments), z. B. eine CLAUDE.md; siehe textDokument(). */
+  dokumente: [] as unknown[],
+  /** Diagnosen je Datei (languages.createDiagnosticCollection), Schluessel: uri.toString(). */
+  diagnosen: new Map<string, Diagnostic[]>(),
+  /** Anbieter fuer Schnellkorrekturen (languages.registerCodeActionsProvider). */
+  korrekturAnbieter: [] as KorrekturAnbieter[],
   };
+}
+
+interface KorrekturAnbieter {
+  provideCodeActions(doc: unknown, range: unknown, ctx: { diagnostics: Diagnostic[] }): CodeAction[];
 }
 
 export const zustand = frischerZustand();
@@ -78,6 +88,35 @@ export class ThemeColor { constructor(public id: string) {} }
 export class MarkdownString { constructor(public value = '') {} }
 export class Range { constructor(public a?: unknown, public b?: unknown, public c?: unknown, public d?: unknown) {} }
 export class CodeLens { constructor(public range?: unknown, public command?: unknown) {} }
+export class Diagnostic {
+  source?: string;
+  code?: unknown;
+  constructor(public range: unknown, public message: string, public severity: number) {}
+}
+export const CodeActionKind = { QuickFix: 'quickfix' };
+export class CodeAction {
+  diagnostics?: Diagnostic[];
+  command?: { command: string; title: string; arguments?: unknown[] };
+  edit?: WorkspaceEdit;
+  isPreferred?: boolean;
+  constructor(public title: string, public kind?: unknown) {}
+}
+export class WorkspaceEdit {
+  ersetzungen: Array<{ uri: unknown; range: unknown; text: string }> = [];
+  replace(u: unknown, range: unknown, text: string) { this.ersetzungen.push({ uri: u, range, text }); }
+}
+
+/** Ein offenes Textdokument mit dem echten Inhalt der Datei (fuer den Regel-Pruefer). */
+export function textDokument(p: string) {
+  const text = fs.readFileSync(p, 'utf8');
+  const zeilen = text.split('\n');
+  return {
+    uri: uri(p),
+    fileName: p,
+    getText: () => text,
+    lineAt: (n: number) => ({ text: zeilen[n] ?? '', range: new Range(n, 0, n, (zeilen[n] ?? '').length) }),
+  };
+}
 
 class FakeEventEmitter<T> {
   private hoerer: Array<(e: T) => void> = [];
@@ -134,8 +173,14 @@ export const workspace = {
     return p ? { uri: uri(p), name: path.basename(p), index: 0 } : undefined;
   },
   getConfiguration: konfiguration,
-  asRelativePath: (p: string) => p,
-  textDocuments: [] as unknown[],
+  // Wie VS Code: eine Zeichenkette bleibt, eine Uri wird zum Pfad relativ zu ihrem Ordner.
+  asRelativePath: (p: string | { fsPath: string }) => {
+    if (typeof p === 'string') return p;
+    const o = zustand.ordner.find((d) => p.fsPath === d || p.fsPath.startsWith(d + path.sep));
+    return o ? path.relative(o, p.fsPath).replace(/\\/g, '/') : p.fsPath;
+  },
+  get textDocuments() { return zustand.dokumente; },
+  openTextDocument: async (u: { fsPath: string }) => textDokument(u.fsPath),
   findFiles: async () => [] as unknown[],
   onDidChangeConfiguration: ereignis(),
   onDidChangeTextDocument: ereignis(),
@@ -189,6 +234,8 @@ export const window = {
 
 export const commands = {
   registerCommand(id: string, fn: (...a: unknown[]) => unknown) {
+    // Wie VS Code: ein zweites registerCommand mit derselben Kennung wirft.
+    if (zustand.befehle.has(id)) throw new Error(`command '${id}' already exists`);
     zustand.befehle.set(id, fn);
     return entsorgbar(() => zustand.befehle.delete(id));
   },
@@ -202,6 +249,15 @@ export const languages = {
   registerCodeLensProvider: () => entsorgbar(),
   onDidChangeDiagnostics: ereignis(),
   getDiagnostics: () => [] as unknown[],
+  createDiagnosticCollection: () => ({
+    set: (u: { toString(): string }, d: Diagnostic[]) => { zustand.diagnosen.set(u.toString(), d); },
+    delete: (u: { toString(): string }) => { zustand.diagnosen.delete(u.toString()); },
+    dispose: () => undefined,
+  }),
+  registerCodeActionsProvider(_auswahl: unknown, anbieter: KorrekturAnbieter) {
+    zustand.korrekturAnbieter.push(anbieter);
+    return entsorgbar(() => { zustand.korrekturAnbieter = zustand.korrekturAnbieter.filter((a) => a !== anbieter); });
+  },
 };
 
 export const extensions = { getExtension: () => ({ packageJSON: { version: '0.0.0-test' } }) };

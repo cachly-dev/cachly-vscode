@@ -38,6 +38,16 @@ import {
   VERTRAUEN_CHAT_ANTWORT, ALTBESTAND_KNOPF, altbestandText, HEIM_KONFLIKT_MELDUNG, HEIM_KONFLIKT_ERSETZEN,
   HEIM_KONFLIKT_BEHALTEN, heimFehlerText,
 } from './lib/vertrauen';
+import {
+  isAiRuleFile, ruleExplanation, scanRuleFileText, stripInvisibleUnicode, type RuleAuditFinding,
+} from './lib/ruleAudit';
+import {
+  buildFileSidebarNodes, buildQuickActionNodes, buildTeamBrainNodes, buildTeamJoinCommand,
+  type SidebarLesson, type SidebarNode,
+} from './lib/sidebarModel';
+import {
+  buildRemoteMcpSpec, registerNativeMcpProvider, type RegisteredMcpProvider,
+} from './lib/mcpProvider';
 
 interface TopLesson {
   topic: string;
@@ -395,16 +405,38 @@ function zeigeVertrauensMeldung(): void {
   });
 }
 
+/** Befehle, die auch ohne Vertrauen echt laufen: Sie lesen nur Regeldateien, ohne Netz. */
+const LOKALE_BEFEHLE = new Set(['cachly.auditRuleFiles', 'cachly.explainRuleFinding']);
+
+let lokalerPrueferGestartet = false;
+
+/**
+ * Der Pruefer fuer KI-Regeldateien liest nur und schickt nichts ins Netz. Er laeuft deshalb schon im
+ * eingeschraenkten Modus: Ein frisch geklontes, fremdes Repo ist genau der Fall, fuer den er da ist.
+ * Praxistest 03.12.2026 (code serve-web, VSIX 0.13.0, CLAUDE.md mit 6 Befunden): vor dem Vertrauen 0, danach 6.
+ * Einmal gestartet, bleibt er nach dem Vertrauen derselbe (kein zweiter Satz Diagnosen).
+ */
+function starteLokalenPruefer(context: vscode.ExtensionContext): void {
+  if (lokalerPrueferGestartet) return;
+  lokalerPrueferGestartet = true;
+  context.subscriptions.push(
+    vscode.commands.registerCommand('cachly.auditRuleFiles', auditWorkspaceRuleFilesCommand),
+    vscode.commands.registerCommand('cachly.explainRuleFinding', explainRuleFindingCommand),
+  );
+  initOfflineRuleAudit(context);
+}
+
 /**
  * Eingeschraenkter Modus: kein Schreiben, kein Netz, kein Konto. Nur
+ *  - der Pruefer fuer KI-Regeldateien (liest nur, ohne Netz),
  *  - ein Eintrag in der Statusleiste, der den Vertrauensdialog oeffnet,
  *  - eine einmalige Meldung mit demselben Knopf,
- *  - Platzhalter fuer alle Befehle (sonst hiesse es "Befehl nicht gefunden")
+ *  - Platzhalter fuer alle anderen Befehle (sonst hiesse es "Befehl nicht gefunden")
  *    und fuer @cachly im Chat,
  * und ein Zuhoerer, der nach dem Vertrauen den vollen Weg startet.
  */
 function activateRestricted(context: vscode.ExtensionContext): void {
-  log('Restricted Mode: folder is not trusted — cachly waits (no files, no account, no network)');
+  log('Restricted Mode: folder is not trusted — cachly waits (no files, no account, no network); AI rule files are checked offline');
 
   const eintrag = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   eintrag.text = VERTRAUEN_STATUSLEISTE;
@@ -417,8 +449,10 @@ function activateRestricted(context: vscode.ExtensionContext): void {
     .map((c) => c.command)
     .filter((c): c is string => typeof c === 'string');
   for (const id of new Set([...contributed, 'cachly.linkAccount'])) {
+    if (LOKALE_BEFEHLE.has(id)) continue;
     restrictedAktiv.push(vscode.commands.registerCommand(id, zeigeVertrauensMeldung));
   }
+  starteLokalenPruefer(context);
 
   const chatApi = (vscode as unknown as { chat?: typeof vscode.chat }).chat;
   if (chatApi?.createChatParticipant) {
@@ -473,7 +507,15 @@ function activateFull(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('cachly.resetAuth', resetAuthCommand),
     vscode.commands.registerCommand('cachly.diagnose', runBrainDoctor),
     vscode.commands.registerCommand('cachly.showLogs', () => getOutputChannel().show(true)),
+    vscode.commands.registerCommand('cachly.saveSelectionAsLesson', saveSelectionAsLessonCommand),
+    vscode.commands.registerCommand('cachly.importFromGit', importFromGitCommand),
+    vscode.commands.registerCommand('cachly.inviteTeammate', inviteTeammateCommand),
   );
+
+  // Wave 2 + Wave 3: Activity Bar Sidebar, native MCP provider, and offline AI rule scanner
+  // (der Pruefer laeuft schon, wenn der Ordner vorher im eingeschraenkten Modus war)
+  initSidebarAndNativeMcp(context);
+  starteLokalenPruefer(context);
 
   registerChatParticipant(context);
 
@@ -4259,5 +4301,399 @@ export function deactivate() {
   if (refreshTimer) clearInterval(refreshTimer);
   if (syncTimer) clearInterval(syncTimer);
   if (ambientDebounce) clearTimeout(ambientDebounce);
+  nativeMcpHandle?.dispose();
+  ruleAuditCollection?.dispose();
   brainPanel?.dispose();
+}
+
+// ── Wave 1 + Wave 2 + Wave 3: Activity Bar Sidebar, Native MCP Provider & Offline Rule Scanner ──
+
+let nativeMcpHandle: RegisteredMcpProvider | undefined;
+let ruleAuditCollection: vscode.DiagnosticCollection | undefined;
+let sidebarRefreshListeners: Array<() => void> = [];
+const ruleFindingsByUri = new Map<string, RuleAuditFinding[]>();
+
+function refreshSidebars(): void {
+  for (const fn of sidebarRefreshListeners) {
+    try { fn(); } catch { /* best-effort */ }
+  }
+}
+
+function toSidebarLessons(health: BrainHealth | null): SidebarLesson[] {
+  if (!health) return [];
+  return health.topLessons.map((l) => ({
+    topic: l.topic,
+    outcome: l.outcome,
+    recallCount: l.recall_count,
+    severity: l.severity,
+    whatWorked: l.what_worked,
+    author: l.author,
+    ts: l.ts,
+  }));
+}
+
+function createSimpleTreeProvider(getNodes: () => Promise<SidebarNode[]> | SidebarNode[]): vscode.TreeDataProvider<SidebarNode> | null {
+  if (typeof vscode.EventEmitter !== 'function' || typeof vscode.TreeItem !== 'function') return null;
+  const emitter = new vscode.EventEmitter<SidebarNode | undefined | void>();
+  sidebarRefreshListeners.push(() => emitter.fire());
+
+  const iconMap: Record<NonNullable<SidebarNode['icon']>, string> = {
+    error: 'error',
+    warning: 'warning',
+    pass: 'pass',
+    book: 'book',
+    sparkle: 'sparkle',
+    plug: 'plug',
+    git: 'git-commit',
+    people: 'organization',
+    shield: 'shield',
+    pulse: 'pulse',
+  };
+
+  return {
+    onDidChangeTreeData: emitter.event,
+    getTreeItem: (el: SidebarNode) => {
+      const item = new vscode.TreeItem(el.label, vscode.TreeItemCollapsibleState.None);
+      if (el.description) item.description = el.description;
+      if (el.tooltip) item.tooltip = el.tooltip;
+      if (el.commandId) {
+        item.command = { command: el.commandId, title: el.label, arguments: el.commandArgs };
+      }
+      if (el.icon && typeof vscode.ThemeIcon === 'function') {
+        item.iconPath = new vscode.ThemeIcon(iconMap[el.icon] ?? 'circle-outline');
+      }
+      return item;
+    },
+    getChildren: () => getNodes(),
+  };
+}
+
+function initSidebarAndNativeMcp(context: vscode.ExtensionContext): void {
+  sidebarRefreshListeners = [];
+
+  try {
+    if (typeof vscode.window.registerTreeDataProvider === 'function') {
+      const fileProvider = createSimpleTreeProvider(async () => {
+        const editor = vscode.window.activeTextEditor;
+        const doc = editor?.document;
+        const rel = doc ? vscode.workspace.asRelativePath(doc.uri, false) : undefined;
+        const auditCount = doc ? (ruleFindingsByUri.get(doc.uri.toString())?.length ?? 0) : 0;
+        const health = await fetchBrainHealth().catch(() => null);
+        return buildFileSidebarNodes(rel, toSidebarLessons(health), auditCount);
+      });
+      const teamProvider = createSimpleTreeProvider(async () => {
+        const cfg = vscode.workspace.getConfiguration('cachly');
+        const connected = Boolean(cfg.get<string>('apiKey', '').trim());
+        const health = connected ? await fetchBrainHealth().catch(() => null) : null;
+        return buildTeamBrainNodes(connected, toSidebarLessons(health), health?.lessons ?? 0);
+      });
+      const actionsProvider = createSimpleTreeProvider(() => {
+        const cfg = vscode.workspace.getConfiguration('cachly');
+        const connected = Boolean(cfg.get<string>('apiKey', '').trim());
+        const instanceId = cfg.get<string>('instanceId', '').trim();
+        return buildQuickActionNodes(connected, instanceId);
+      });
+
+      if (fileProvider) {
+        context.subscriptions.push(vscode.window.registerTreeDataProvider('cachly.fileLessonsView', fileProvider));
+      }
+      if (teamProvider) {
+        context.subscriptions.push(vscode.window.registerTreeDataProvider('cachly.teamLessonsView', teamProvider));
+      }
+      if (actionsProvider) {
+        context.subscriptions.push(vscode.window.registerTreeDataProvider('cachly.quickActionsView', actionsProvider));
+      }
+      if (typeof vscode.window.onDidChangeActiveTextEditor === 'function') {
+        context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(() => refreshSidebars()));
+      }
+    }
+  } catch { /* test mock without tree view API */ }
+
+  // Native VS Code MCP Server Definition Provider (VS Code 1.99+ Copilot Agent Mode)
+  const cfg = vscode.workspace.getConfiguration('cachly');
+  if (cfg.get<boolean>('remoteMcpProvider', true)) {
+    nativeMcpHandle = registerNativeMcpProvider(vscode, () => {
+      const c = vscode.workspace.getConfiguration('cachly');
+      return buildRemoteMcpSpec(c.get<string>('apiKey', ''), c.get<string>('instanceId', ''), extensionVersion);
+    });
+    if (nativeMcpHandle.registered) {
+      log('Native VS Code MCP Server Definition Provider registered (https://mcp.cachly.dev/mcp)');
+      context.subscriptions.push(nativeMcpHandle);
+    }
+  }
+
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('cachly')) {
+        nativeMcpHandle?.refresh();
+        refreshSidebars();
+      }
+    }),
+  );
+}
+
+function scanDocumentForRuleAudit(doc: vscode.TextDocument): RuleAuditFinding[] {
+  if (!ruleAuditCollection) return [];
+  const cfg = vscode.workspace.getConfiguration('cachly');
+  if (!cfg.get<boolean>('ruleAudit', true)) {
+    ruleAuditCollection.delete(doc.uri);
+    ruleFindingsByUri.delete(doc.uri.toString());
+    return [];
+  }
+  if (!isAiRuleFile(doc.uri.fsPath || doc.fileName)) {
+    return [];
+  }
+  const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const findings = scanRuleFileText(doc.getText(), {
+    fileExists: root ? (rel) => fs.existsSync(path.join(root, rel)) : undefined,
+    relativePath: vscode.workspace.asRelativePath(doc.uri, false),
+  });
+  ruleFindingsByUri.set(doc.uri.toString(), findings);
+
+  const diags: vscode.Diagnostic[] = findings.map((f) => {
+    const range = new vscode.Range(f.line, f.column, f.line, Math.max(f.column + 1, f.endColumn));
+    const sev = f.severity === 'error' ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning;
+    const d = new vscode.Diagnostic(range, `[${f.ruleId}] ${f.message}`, sev);
+    d.source = 'Cachly Rule Audit (offline)';
+    d.code = f.ruleId;
+    return d;
+  });
+  ruleAuditCollection.set(doc.uri, diags);
+  refreshSidebars();
+  return findings;
+}
+
+function initOfflineRuleAudit(context: vscode.ExtensionContext): void {
+  let languages: typeof vscode.languages | undefined;
+  try {
+    languages = (vscode as unknown as { languages?: typeof vscode.languages }).languages;
+  } catch {
+    return;
+  }
+  if (!languages || typeof languages.createDiagnosticCollection !== 'function') return;
+
+  ruleAuditCollection = languages.createDiagnosticCollection('cachly-rule-audit');
+  context.subscriptions.push(ruleAuditCollection);
+
+  // Scan already-open rule files immediately (zero network, no login required)
+  for (const doc of vscode.workspace.textDocuments ?? []) {
+    try { scanDocumentForRuleAudit(doc); } catch { /* ignore */ }
+  }
+  if (typeof vscode.workspace.onDidOpenTextDocument === 'function') {
+    context.subscriptions.push(vscode.workspace.onDidOpenTextDocument((d) => scanDocumentForRuleAudit(d)));
+  }
+  if (typeof vscode.workspace.onDidChangeTextDocument === 'function') {
+    context.subscriptions.push(vscode.workspace.onDidChangeTextDocument((e) => scanDocumentForRuleAudit(e.document)));
+  }
+  if (typeof vscode.workspace.onDidCloseTextDocument === 'function') {
+    context.subscriptions.push(
+      vscode.workspace.onDidCloseTextDocument((d) => {
+        ruleAuditCollection?.delete(d.uri);
+        ruleFindingsByUri.delete(d.uri.toString());
+      }),
+    );
+  }
+
+  // Schnellkorrekturen, alle lokal: unsichtbare Zeichen entfernen (INJ-004) und je Regel eine Erklaerung.
+  if (typeof languages.registerCodeActionsProvider === 'function' && typeof vscode.CodeAction === 'function') {
+    const provider: vscode.CodeActionProvider = {
+      provideCodeActions(document, _range, ctx) {
+        const actions: vscode.CodeAction[] = [];
+        const cachlyDiags = ctx.diagnostics.filter((d) => d.source === 'Cachly Rule Audit (offline)');
+        if (cachlyDiags.length === 0) return actions;
+
+        for (const d of cachlyDiags) {
+          if (d.code === 'INJ-004' && typeof vscode.WorkspaceEdit === 'function') {
+            const fix = new vscode.CodeAction('Cachly: Strip invisible Unicode characters locally', vscode.CodeActionKind.QuickFix);
+            fix.diagnostics = [d];
+            fix.isPreferred = true;
+            const line = document.lineAt(d.range.start.line);
+            const edit = new vscode.WorkspaceEdit();
+            edit.replace(document.uri, line.range, stripInvisibleUnicode(line.text));
+            fix.edit = edit;
+            actions.push(fix);
+          }
+        }
+
+        // Je Regel eine Erklaerung aus dem Paket. Vorher stand hier "Move vetted team rules to EU
+        // Team Brain (free)": Das startete nur die Anmeldung (cachly.setup), verschob nichts und hing
+        // ausgerechnet an Zeilen, die gerade als gefaehrlich gemeldet waren (Praxistest 03.12.2026).
+        for (const id of new Set(cachlyDiags.map((d) => String(d.code ?? '')))) {
+          if (!ruleExplanation(id)) continue;
+          const erklaeren = new vscode.CodeAction(`Cachly: What ${id} means and how to fix it`, vscode.CodeActionKind.QuickFix);
+          erklaeren.diagnostics = cachlyDiags.filter((d) => String(d.code ?? '') === id);
+          erklaeren.command = { command: 'cachly.explainRuleFinding', title: `Explain ${id}`, arguments: [id] };
+          actions.push(erklaeren);
+        }
+        return actions;
+      },
+    };
+    context.subscriptions.push(languages.registerCodeActionsProvider({ scheme: 'file' }, provider));
+  }
+}
+
+/** Zeigt Name und Hilfe einer Regel aus dem Paket; lokal, ohne Netz, auch im eingeschraenkten Modus. */
+function explainRuleFindingCommand(ruleId?: unknown): void {
+  const text = typeof ruleId === 'string' ? ruleExplanation(ruleId) : undefined;
+  if (text) void vscode.window.showInformationMessage(text);
+}
+
+async function saveSelectionAsLessonCommand(): Promise<void> {
+  const editor = vscode.window.activeTextEditor;
+  const sel = editor && !editor.selection.isEmpty ? editor.document.getText(editor.selection).trim() : '';
+  if (!sel) {
+    await saveLessonCommand();
+    return;
+  }
+  const relPath = editor ? vscode.workspace.asRelativePath(editor.document.uri, false) : '';
+  const stem = path.basename(relPath, path.extname(relPath)).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const suggestedTopic = stem ? `code:${stem}` : 'code:fix';
+
+  const topic = await vscode.window.showInputBox({
+    prompt: 'Lesson topic (category:keyword)',
+    value: suggestedTopic,
+  });
+  if (!topic) return;
+
+  const summary = await vscode.window.showInputBox({
+    prompt: 'What worked / why this matters (saved to your EU Team Brain)',
+    value: sel.slice(0, 300),
+  });
+  if (!summary) return;
+
+  const cfg = vscode.workspace.getConfiguration('cachly');
+  const apiKey = cfg.get<string>('apiKey', '').trim();
+  const instanceId = cfg.get<string>('instanceId', '').trim();
+  if (!apiKey || !instanceId) {
+    void vscode.window.showInformationMessage('Connect your free EU Brain first to save lessons.', 'Connect Brain').then((c) => {
+      if (c === 'Connect Brain') void vscode.commands.executeCommand('cachly.setup');
+    });
+    return;
+  }
+
+  const author = cfg.get<string>('authorName', '').trim() || undefined;
+  try {
+    const base = apiBaseUrl(cfg);
+    const res = await fetch(`${base}/api/v1/instances/${instanceId}/learn`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        topic: topic.trim(),
+        what_worked: summary.trim(),
+        outcome: 'success',
+        file_paths: relPath ? [relPath] : [],
+        ...(author ? { author } : {}),
+      }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    void vscode.window.showInformationMessage(`🧠 Saved lesson "${topic.trim()}" to Cachly Brain.`);
+    refreshSidebars();
+    void updateStatusBar();
+  } catch (err) {
+    void vscode.window.showErrorMessage(`Failed to save lesson: ${(err as Error).message}`);
+  }
+}
+
+async function importFromGitCommand(): Promise<void> {
+  const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  if (!folder) {
+    void vscode.window.showWarningMessage('Open a Git repository folder first to import lessons.');
+    return;
+  }
+  const cfg = vscode.workspace.getConfiguration('cachly');
+  const apiKey = cfg.get<string>('apiKey', '').trim();
+  const instanceId = cfg.get<string>('instanceId', '').trim();
+  if (!apiKey || !instanceId) {
+    void vscode.window.showInformationMessage('Connect your free EU Brain first to import Git history.', 'Connect Brain').then((c) => {
+      if (c === 'Connect Brain') void vscode.commands.executeCommand('cachly.setup');
+    });
+    return;
+  }
+
+  const buendel = extensionContext ? path.join(extensionContext.extensionPath, 'dist', 'hooks', HOOK_BUENDEL) : '';
+  if (!buendel || !fs.existsSync(buendel)) {
+    void vscode.window.showWarningMessage('Git import bundle not found in this extension install.');
+    return;
+  }
+
+  void vscode.window.showInformationMessage('🧠 Importing lessons from Git history in the background…');
+  const call = startwissenAufruf({
+    execPath: process.execPath,
+    buendel,
+    ordner: folder,
+    apiUrl: apiBaseUrl(cfg),
+    apiKey,
+    instanceId,
+    env: process.env,
+  });
+  const child = spawn(call.befehl, call.argumente, {
+    cwd: folder,
+    env: call.env,
+    stdio: 'ignore',
+  });
+  child.on('close', (code) => {
+    if (code === 0) {
+      void vscode.window.showInformationMessage('🧠 Git history imported! Refreshing Brain…');
+      void updateStatusBar();
+      refreshSidebars();
+    } else {
+      log(`importFromGit exited with code ${code}`);
+    }
+  });
+}
+
+async function inviteTeammateCommand(): Promise<void> {
+  const cfg = vscode.workspace.getConfiguration('cachly');
+  const instanceId = cfg.get<string>('instanceId', '').trim();
+  const cmd = buildTeamJoinCommand(instanceId);
+  if (vscode.env?.clipboard?.writeText) {
+    await vscode.env.clipboard.writeText(cmd);
+  }
+  const choice = await vscode.window.showInformationMessage(
+    `Copied 1-command team join to clipboard: ${cmd}`,
+    'Open Team Dashboard',
+  );
+  if (choice === 'Open Team Dashboard' && vscode.env?.openExternal) {
+    void vscode.env.openExternal(vscode.Uri.parse(`${DASHBOARD_URL}/team?utm_source=vscode&utm_medium=sidebar&utm_campaign=invite`));
+  }
+}
+
+async function auditWorkspaceRuleFilesCommand(): Promise<void> {
+  const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  if (!folder) {
+    void vscode.window.showInformationMessage('Open a workspace folder to scan AI rule files.');
+    return;
+  }
+  const candidates = [
+    'CLAUDE.md', 'AGENTS.md', 'GEMINI.md', '.cursorrules', '.windsurfrules', '.clinerules',
+    path.join('.github', 'copilot-instructions.md'),
+  ];
+  let totalFiles = 0;
+  let totalFindings = 0;
+
+  for (const rel of candidates) {
+    const abs = path.join(folder, rel);
+    if (!fs.existsSync(abs)) continue;
+    totalFiles++;
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(abs));
+    totalFindings += scanDocumentForRuleAudit(doc).length;
+  }
+
+  if (totalFiles === 0) {
+    void vscode.window.showInformationMessage('No AI rule files (CLAUDE.md, .cursorrules, AGENTS.md, copilot-instructions.md) found in this workspace.');
+    return;
+  }
+  if (totalFindings === 0) {
+    void vscode.window.showInformationMessage(`🛡️ Scanned ${totalFiles} AI rule file(s) offline (0 network calls): no security issues found.`);
+  } else {
+    void vscode.window.showWarningMessage(
+      `🛡️ Found ${totalFindings} issue(s) across ${totalFiles} AI rule file(s) (0 network calls). Open the Problems panel for Quick Fixes.`,
+      'Open Problems',
+    ).then((c) => {
+      if (c === 'Open Problems') void vscode.commands.executeCommand('workbench.actions.view.problems');
+    });
+  }
 }

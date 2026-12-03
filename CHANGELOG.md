@@ -2,6 +2,19 @@
 
 ---
 
+## [0.13.0] – 2026-12-03 — *"Your rule files, checked before you sign in"*
+
+- **AI rule files are checked on your computer, without sign-in and without network.** When you open or edit `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `SKILL.md`, `copilot-instructions.md`, `.cursor/rules/*`, `.github/instructions/*` or `.windsurf/rules/*`, the extension marks leaked keys, hidden instructions in HTML comments, invisible Unicode characters, commands that send `.env` files away, `curl … | bash` installers, hook bypasses (`--no-verify`) and paths to files that no longer exist.
+  - The rules come from [`@cachly-dev/audit-rules`](https://www.npmjs.com/package/@cachly-dev/audit-rules) 0.2.0 itself, not from a copy written by hand. The same file gets the same rule numbers in the editor as with `npx @cachly-dev/audit-rules`.
+  - Keys are never shown in plain text, only shortened (`AKIA***...***01 (len 20)`). cachly keys (`cky_live_`, `cky_trial_`) are recognised as SEC-008.
+  - The check also runs while a folder is in Restricted Mode, before you trust it: a freshly cloned repository is exactly the case it is for. It only reads; nothing is written and nothing is sent.
+  - A line can be excluded with `<!-- audit-rules-ignore: INJ-006 -->` directly above it.
+  - Quick fixes: *What INJ-006 means and how to fix it* for every finding, and removing invisible characters in one step.
+  - Off switch: setting `cachly.ruleAudit` in your user settings. A repository cannot switch the check off for itself while it is not trusted. Command: *Cachly: Scan AI Rule Files (local, offline)*.
+- **New "Cachly Brain" sidebar in the Activity Bar** with three views: *For This File* (lessons and rule-file findings for the open tab), *Team Brain* (all lessons with author, severity and recall count) and *Quick Actions*. In Restricted Mode the sidebar says why cachly is paused and offers *Scan AI Rule Files* and *Trust this folder...*.
+- **New commands:** *Save Selection as Lesson* (also in the editor's right-click menu), *Import Lessons from Git History*, *Invite Teammate (copy 1-command join)*.
+- **VS Code 1.99 and later:** the extension registers the hosted EU MCP server (`https://mcp.cachly.dev/mcp`) with VS Code's own MCP support, so Copilot Agent Mode can use your Brain without `npx` and without a file in your project. Off switch: setting `cachly.remoteMcpProvider`. Older VS Code versions are unchanged.
+
 ## [0.12.26] – 2026-11-28 — *"Only say what is true, and switch every folder"*
 
 - **The message about a removed trial Brain is now true.** "Stayed empty and unused for 14 days ... Nothing was lost" appears only when the server confirms that its cleanup job removed the Brain (field `grund: "leer_abgeraeumt"` in the 404 answer). Otherwise the extension says: "Your trial Brain <id> no longer exists. cachly created a new, empty Brain for you." The failure messages no longer claim a reason either.
