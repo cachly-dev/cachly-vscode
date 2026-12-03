@@ -2,6 +2,11 @@
 
 ---
 
+## [0.13.1] – 2026-12-03 — *"Messages from your other AI tools reach every open session"*
+
+- **The bundled Claude Code hook keeps the inbox read state per session.** Until 0.13.0 one pointer per machine decided: with several Claude Code sessions open, only the first to ask saw a message. Now every running session sees each message once, marked "also shown in N other sessions". Same hook as `@cachly-dev/mcp-server` 0.12.0.
+- No change to commands, settings or the rule check.
+
 ## [0.13.0] – 2026-12-03 — *"Your rule files, checked before you sign in"*
 
 - **AI rule files are checked on your computer, without sign-in and without network.** When you open or edit `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `SKILL.md`, `copilot-instructions.md`, `.cursor/rules/*`, `.github/instructions/*` or `.windsurf/rules/*`, the extension marks leaked keys, hidden instructions in HTML comments, invisible Unicode characters, commands that send `.env` files away, `curl … | bash` installers, hook bypasses (`--no-verify`) and paths to files that no longer exist.
