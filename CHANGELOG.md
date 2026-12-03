@@ -2,6 +2,11 @@
 
 ---
 
+## [0.13.3] – 2026-12-03 — *"An idle Claude Code session can wake up when mail arrives"*
+
+- **The bundled Claude Code hook can name the wake command.** Only with `CACHLY_POSTFACH_WECKEN=1`: then the session start says how to run `postfach warten` in the background, so an idle session reports a new message from another AI tool by itself. Without the switch, nothing changes. Same hook as `@cachly-dev/mcp-server` 0.14.0.
+- No change to commands, settings or the rule check.
+
 ## [0.13.2] – 2026-12-03 — *"Inbox messages stay out of your lesson block"*
 
 - **The bundled Claude Code hook no longer shows messages between AI tools as lessons.** They arrive only through the 📬 block. Same hook as `@cachly-dev/mcp-server` 0.13.0.
