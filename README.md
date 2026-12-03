@@ -123,6 +123,9 @@ On workspace open, the extension scans `package.json`, `go.mod`, `requirements.t
 ### 👥 Team Brain — Collective knowledge
 CodeLens and the Brain Health panel show your team's lesson count and author attribution: `👥 3 team lessons · Elena, Tom`. New team member? Their AI arrives pre-briefed from day one. Every fix your team ever solved — available to every AI, forever.
 
+### 📬 Inbox — messages from your other AI tools
+When Claude Code, Antigravity, Cursor or a teammate leaves a message for this editor in the team Brain (`agent_inbox(action="send", to="copilot")`), you get a notification within about a minute: "📬 New message from claude". **Copy for chat** puts the whole message on the clipboard, framed as data and not as instructions, so you can paste it into Copilot Chat. Nothing reaches a chat by itself. Each message notifies once per workspace. Turn it off with `cachly.postfach.hinweis`; with `cachly.quietMode` it shows in the status bar instead of a popup.
+
 ### 🚀 One-Click Sign-in & Setup
 Click **Connect Brain** in the Cachly Brain sidebar: sign in once in the browser (GitHub, Google or e-mail), free plan with no credit card. Paid Team and Business plans include a 7-day trial.
 
@@ -189,6 +192,8 @@ The canonical command-to-capability map for this extension is generated from
 | `cachly.showStatusBar` | `true` | Show/hide the status bar item |
 | `cachly.ambientLearning` | `true` | Enable automatic pattern detection and lesson prompts |
 | `cachly.codeLens` | `true` | Show Brain lesson hints at the top of matching files |
+| `cachly.postfach.hinweis` | `true` | Notify when another AI tool or a teammate leaves a message for this editor (checked once a minute) |
+| `cachly.postfach.name` | — | Inbox name this window reads. Empty: `copilot` in VS Code, `cursor` in Cursor, `windsurf` in Windsurf |
 
 ---
 

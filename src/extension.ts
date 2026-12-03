@@ -48,6 +48,10 @@ import {
 import {
   buildRemoteMcpSpec, registerNativeMcpProvider, type RegisteredMcpProvider,
 } from './lib/mcpProvider';
+import {
+  POSTFACH_HINWEIS_TAKT_MS, abrufPfad, chatText, hinweisLeser, hinweisText,
+  neuePost, postfachNameFuer, quittung, sammelText, zeigeArt, type PostfachNachricht,
+} from './lib/postfachHinweis';
 
 interface TopLesson {
   topic: string;
@@ -259,6 +263,7 @@ function claimInterrupt(): boolean {
 
 let statusBarItem: vscode.StatusBarItem;
 let refreshTimer: NodeJS.Timeout | undefined;
+let postfachTimer: NodeJS.Timeout | undefined;
 let lastHealth: BrainHealth | undefined;
 
 // Last snapshot that actually carried data, persisted across editor restarts.
@@ -742,6 +747,7 @@ function starteAutoSetup(context: vscode.ExtensionContext): void {
 
 function startRefreshLoop() {
   if (refreshTimer) clearInterval(refreshTimer);
+  stopPostfachHinweis();
 
   const config = vscode.workspace.getConfiguration('cachly');
   const apiKey = config.get<string>('apiKey', '');
@@ -766,6 +772,105 @@ function startRefreshLoop() {
   updateStatusBar();
   const interval = config.get<number>('refreshInterval', 300) * 1000;
   refreshTimer = setInterval(() => updateStatusBar(), interval);
+  startPostfachHinweis(config);
+}
+
+// ── KI-Postfach: Hinweis bei neuer Post (Stufe 3, Welle B3) ──────────────────
+//
+// Jede Minute GET /postfach mit einem Leser je Rechner und Arbeitsbereich. Je
+// neuer Nachricht ein Hinweis mit "Copy for chat" (gerahmter Text in die
+// Zwischenablage) und "Dismiss"; danach Quittung, also genau ein Hinweis je
+// Nachricht und Arbeitsbereich, auch nach einem Neuladen des Fensters. Nichts
+// geht von selbst in einen Chat. Abschalten: cachly.postfach.hinweis = false.
+// Weg fehlt (404) oder Schluessel abgelehnt (401/403): 30 min Pause, kein Hinweis.
+const postfachGezeigt = new Set<string>();
+let postfachLaeuft = false;
+let postfachPauseBis = 0;
+const POSTFACH_FEHLER_PAUSE_MS = 30 * 60 * 1000;
+
+let postfachErster: NodeJS.Timeout | undefined;
+
+function stopPostfachHinweis(): void {
+  if (postfachTimer) clearInterval(postfachTimer);
+  if (postfachErster) clearTimeout(postfachErster);
+  postfachTimer = undefined;
+  postfachErster = undefined;
+}
+
+function startPostfachHinweis(config: vscode.WorkspaceConfiguration): void {
+  stopPostfachHinweis();
+  if (!config.get<boolean>('postfach.hinweis', true)) return;
+  // Erster Abruf nach 15 s: der Start der Erweiterung hat Vorrang.
+  postfachErster = setTimeout(() => { void pruefePostfach(); }, 15_000);
+  postfachTimer = setInterval(() => { void pruefePostfach(); }, POSTFACH_HINWEIS_TAKT_MS);
+}
+
+function postfachArbeitsbereich(): string {
+  return vscode.workspace.workspaceFile?.toString()
+    ?? vscode.workspace.workspaceFolders?.[0]?.uri.toString()
+    ?? 'ohne-ordner';
+}
+
+async function pruefePostfach(): Promise<void> {
+  if (postfachLaeuft || Date.now() < postfachPauseBis) return;
+  postfachLaeuft = true;
+  try {
+    const config = vscode.workspace.getConfiguration('cachly');
+    if (!config.get<boolean>('postfach.hinweis', true)) return;
+    const apiKey = config.get<string>('apiKey', '');
+    const instanceId = await getEffectiveInstanceId();
+    if (!isValidApiKey(apiKey) || !instanceId) return;
+    const baseUrl = apiBaseUrl(config);
+    const an = postfachNameFuer(programmName(vscode.env.appName), config.get<string>('postfach.name', ''));
+    const leser = hinweisLeser(vscode.env.machineId, postfachArbeitsbereich());
+
+    let liste: PostfachNachricht[] = [];
+    try {
+      const body = await apiGet(`${baseUrl}${abrufPfad(instanceId, an, leser)}`, apiKey) as { nachrichten?: PostfachNachricht[] } | null;
+      liste = Array.isArray(body?.nachrichten) ? body!.nachrichten! : [];
+    } catch (e) {
+      const status = e instanceof HttpError ? e.status : 0;
+      if (status === 401 || status === 403 || status === 404) {
+        postfachPauseBis = Date.now() + POSTFACH_FEHLER_PAUSE_MS;
+        log(`postfach: HTTP ${status}, pause 30 min`);
+      }
+      return;
+    }
+
+    const neu = neuePost(liste, an, postfachGezeigt);
+    const art = zeigeArt(config.get<boolean>('quietMode', false), neu.length);
+    if (art === 'keine') return;
+    for (const n of neu) postfachGezeigt.add(n.id as string);
+    log(`postfach: ${neu.length} new message(s) for ${an} (${art})`);
+
+    if (art === 'statusleiste') {
+      // Ruhemodus: kein Popup und keine Quittung (der Mensch hat sie nicht gesehen).
+      vscode.window.setStatusBarMessage(neu.length === 1 ? hinweisText(neu[0], an) : sammelText(neu, an), 5 * 60_000);
+      return;
+    }
+
+    const kopiere = (auswahl: PostfachNachricht[]) => {
+      void vscode.env.clipboard.writeText(chatText(auswahl, an)).then(() => {
+        vscode.window.setStatusBarMessage('$(clippy) cachly: message copied. Paste it into your chat.', 5000);
+      });
+    };
+    if (art === 'sammel') {
+      void vscode.window.showInformationMessage(sammelText(neu, an), 'Copy all for chat', 'Dismiss')
+        .then((wahl) => { if (wahl === 'Copy all for chat') kopiere(neu); });
+    } else {
+      for (const n of neu) {
+        void vscode.window.showInformationMessage(hinweisText(n, an), 'Copy for chat', 'Dismiss')
+          .then((wahl) => { if (wahl === 'Copy for chat') kopiere([n]); });
+      }
+    }
+
+    const q = quittung(instanceId, an, leser, neu.map((n) => n.id as string));
+    try { await apiPost(`${baseUrl}${q.pfad}`, apiKey, q.body); } catch (e) { log(`postfach: receipt failed: ${String(e)}`); }
+  } catch (e) {
+    log(`postfach: ${String(e)}`);
+  } finally {
+    postfachLaeuft = false;
+  }
 }
 
 // ── Der stille Nutzer: nach 100 Lektionen einmal nach einer Adresse fragen ───
@@ -4299,6 +4404,7 @@ async function showSessionSummary(): Promise<void> {
 
 export function deactivate() {
   if (refreshTimer) clearInterval(refreshTimer);
+  stopPostfachHinweis();
   if (syncTimer) clearInterval(syncTimer);
   if (ambientDebounce) clearTimeout(ambientDebounce);
   nativeMcpHandle?.dispose();

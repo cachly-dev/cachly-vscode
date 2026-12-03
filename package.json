@@ -2,7 +2,7 @@
   "name": "cachly-brain",
   "displayName": "Cachly Brain",
   "description": "Explain it once. Every AI knows it. cachly keeps your project's rules, decisions and fixed bugs, for you and your team. Free plan; sign in once with GitHub, Google or e-mail.",
-  "version": "0.13.3",
+  "version": "0.14.0",
   "publisher": "cachly-dev",
   "icon": "images/logo.png",
   "galleryBanner": {
@@ -185,6 +185,16 @@
           "type": "number",
           "default": 300,
           "description": "Status bar refresh interval in seconds"
+        },
+        "cachly.postfach.hinweis": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a notification when another AI tool or a teammate leaves a message for this editor in the team's Brain inbox (checked once a minute). 'Copy for chat' copies the message, marked as data, for you to paste. Nothing is sent to a chat by itself."
+        },
+        "cachly.postfach.name": {
+          "type": "string",
+          "default": "",
+          "description": "Inbox name this window reads (lowercase a-z, 0-9, '-'). Empty: 'copilot' in VS Code, 'cursor' in Cursor, 'windsurf' in Windsurf. Other tools send to it with agent_inbox(action=\"send\", to=\"<name>\")."
         },
         "cachly.ambientLearning": {
           "type": "boolean",

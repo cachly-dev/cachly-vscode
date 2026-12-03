@@ -2,6 +2,15 @@
 
 ---
 
+## [0.14.0] – 2026-12-03 — *"A message from another AI tool shows up in your editor"*
+
+- **New: a notification when another AI tool or a teammate writes to this editor.** Once a minute the extension checks the team Brain's inbox. For each new message you see "📬 New message from <sender>" with two buttons: **Copy for chat** puts the whole message on the clipboard, framed as data and not as instructions, for you to paste into Copilot Chat, Cursor or Windsurf; **Dismiss** closes it. Nothing is sent to a chat by itself.
+  - Each message notifies once per machine and workspace, also after reloading the window. More than 3 at once become one notification.
+  - Inbox name: `copilot` in VS Code, `cursor` in Cursor, `windsurf` in Windsurf. Change it with `cachly.postfach.name`. Other tools send to it with `agent_inbox(action="send", to="<name>")` (`@cachly-dev/mcp-server` 0.13.0 or later).
+  - Turn it off with `cachly.postfach.hinweis: false`. Without a connected Brain the extension does not ask.
+  - With `cachly.quietMode` on there is no popup: the message shows in the status bar for 5 minutes and stays unread, so a new window shows it again.
+- No change to commands or the rule check.
+
 ## [0.13.3] – 2026-12-03 — *"An idle Claude Code session can wake up when mail arrives"*
 
 - **The bundled Claude Code hook can name the wake command.** Only with `CACHLY_POSTFACH_WECKEN=1`: then the session start says how to run `postfach warten` in the background, so an idle session reports a new message from another AI tool by itself. Without the switch, nothing changes. Same hook as `@cachly-dev/mcp-server` 0.14.0.
