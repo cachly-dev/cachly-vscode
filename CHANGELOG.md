@@ -2,6 +2,14 @@
 
 ---
 
+## [0.14.1] – 2026-12-04 — *"Linking a test Brain is one click away"*
+
+- **With a test key (`cky_trial_…`) the "First Brain hit" notification has a Link Account button.** The status bar tooltip also says that the Brain is not linked to an account yet.
+- **The question about linking an account comes at 5 lessons instead of 100.** So it comes while the Brain is still new.
+- Texts no longer promise a 14-day trial when none was granted. After a trial ends, the message says the Brain stays on the free tier and that its key is tied to this machine.
+- Bundled Claude Code hook: same as `@cachly-dev/mcp-server` 0.14.7.
+- No change to commands or the rule check.
+
 ## [0.14.0] – 2026-12-03 — *"A message from another AI tool shows up in your editor"*
 
 - **New: a notification when another AI tool or a teammate writes to this editor.** Once a minute the extension checks the team Brain's inbox. For each new message you see "📬 New message from <sender>" with two buttons: **Copy for chat** puts the whole message on the clipboard, framed as data and not as instructions, for you to paste into Copilot Chat, Cursor or Windsurf; **Dismiss** closes it. Nothing is sent to a chat by itself.
