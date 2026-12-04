@@ -623,6 +623,41 @@ describe('vscode-3: Reconnect', () => {
   });
 });
 
+describe('vscode-funnel: Trichter-Messung (04.12.2026)', () => {
+  const ereignisse = () =>
+    anfragen
+      .filter((a) => a.methode === 'POST' && a.url === '/api/v1/telemetry/mcp')
+      .map((a) => (JSON.parse(a.body ?? '{}') as { event?: string }).event);
+
+  it('"Cancel" im Reconnect-Dialog zaehlt nicht als begonnene Einrichtung', async () => {
+    const { fake, ext } = await lade();
+    fake.zustand.config['cachly.apiKey'] = LIVE_KEY;
+    fake.zustand.config['cachly.instanceId'] = INSTANZ;
+    fake.zustand.antwort = (_t, knoepfe) => (knoepfe.includes('Reconnect') ? 'Cancel' : undefined);
+    ext.activate(kontext());
+    anfragen.length = 0;
+    await ext.setupAICommand();
+    // Abgebrochen am Dialog: kein Start gezaehlt, keine Anmeldung versucht, Schluessel unveraendert.
+    expect(ereignisse()).not.toContain('vscode_setup_started');
+    expect(anfragen.some((a) => a.url === '/auth/device')).toBe(false);
+    expect(fake.zustand.config['cachly.apiKey']).toBe(LIVE_KEY);
+    ext.deactivate();
+  });
+
+  it('stille Einrichtung (Sofort-Test) meldet vscode_setup_completed', async () => {
+    const root = neuesProjekt();
+    const { fake, ext } = await lade();
+    fake.zustand.ordner = [root];
+    ext.activate(kontext());
+    // Der stille Weg ist der Hauptweg der Einrichtung. Fehlte dieses Ereignis,
+    // zeigte der Trichter faelschlich "abgeschlossen 0".
+    await warteBis(() => ereignisse().includes('vscode_setup_completed'), 'vscode_setup_completed gemeldet');
+    expect(ereignisse()).toContain('vscode_trial_started');
+    expect(fake.zustand.config['cachly.apiKey']).toBe(TRIAL_KEY);
+    ext.deactivate();
+  });
+});
+
 describe('vscode-4: abgelehnte Lektionen', () => {
   it('bei 404/401 vom Server stoppt das Senden der Warteschlange nach dem ersten Versuch; nichts geht verloren', async () => {
     const { fake, ext } = await lade();

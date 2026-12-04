@@ -634,12 +634,12 @@ function activateFull(context: vscode.ExtensionContext): void {
       const daysLeft = Math.ceil((expiresDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
       if (daysLeft <= 0) {
         void vscode.window.showWarningMessage(
-          '🧠 Cachly: the 14-day Dev tier has ended. Your test Brain keeps running on the free tier with the same key. Link Account moves this Brain and its lessons into your cachly account.',
+          '🧠 Cachly: your 14-day trial has ended. Your test Brain keeps running on the free tier with the same key. Link Account moves this Brain and its lessons into your cachly account.',
           'Link Account',
         ).then((choice) => { if (choice === 'Link Account') void linkAccountCommand(); });
       } else if (daysLeft <= 7) {
         void vscode.window.showInformationMessage(
-          `🧠 Cachly: ${daysLeft} day${daysLeft === 1 ? '' : 's'} of Dev tier left. Afterwards your test Brain keeps running on the free tier with the same key.`,
+          `🧠 Cachly: ${daysLeft} day${daysLeft === 1 ? '' : 's'} of your trial left. Afterwards your test Brain keeps running on the free tier with the same key.`,
           'Link Account', 'Later',
         ).then((choice) => { if (choice === 'Link Account') void linkAccountCommand(); });
       }
@@ -2048,6 +2048,13 @@ async function silentAutoSetup(context: vscode.ExtensionContext): Promise<boolea
     });
   }
 
+  // 04.12.2026 (vscode-funnel): silentAutoSetup ist der Hauptweg und schliesst
+  // die Einrichtung hier vollstaendig ab (Schluessel, Instanz, Dateien). Nur
+  // finishSetup (der manuelle Assistent) feuerte bisher vscode_setup_completed;
+  // der stille Weg blieb unsichtbar, daher "abgeschlossen 0" im Trichter.
+  // once:true verhindert Doppelzaehlung, falls spaeter noch finishSetup laeuft.
+  trackVSCodeEvent('vscode_setup_completed', { apiKey, instanceId, once: true });
+
   // Mark onboarding done so the fallback wizard doesn't appear redundantly
   void context.globalState.update('onboardingShown', true);
 
@@ -2112,8 +2119,6 @@ export async function setupAICommand() {
   const config = vscode.workspace.getConfiguration('cachly');
   const BASE_URL = apiBaseUrl(config);
 
-  trackVSCodeEvent('vscode_setup_started', { once: true });
-
   // If already wired up, confirm before re-configuring
   const existingKey = config.get<string>('apiKey', '');
   const existingInstance = await getEffectiveInstanceId();
@@ -2130,6 +2135,12 @@ export async function setupAICommand() {
     if (action !== 'Reconnect') return;
     reconnect = true;
   }
+
+  // 04.12.2026 (vscode-funnel): Erst zaehlen, wenn der Nutzer die Einrichtung
+  // wirklich beginnt. Vorher stand dieser Aufruf vor dem Reconnect-Dialog, so
+  // zaehlte jeder "Cancel" bei schon verbundenem Brain als abgebrochener Start
+  // — der Trichter zeigte Starts ohne moegliches Ende.
+  trackVSCodeEvent('vscode_setup_started', { once: true });
 
   let token = '';
 
@@ -2193,7 +2204,7 @@ export async function setupAICommand() {
 
       // Show "Link Account" banner — clicking upgrades the trial to a real account
       void vscode.window.showInformationMessage(
-        '🧠 Cachly Brain: test Brain started on EU servers. 14 days Dev tier, then the free tier with the same key.',
+        '🧠 Cachly Brain: test Brain started on EU servers. 14-day trial, then the free tier with the same key.',
         'Link Account',
         'Later',
       ).then(async (choice) => {
