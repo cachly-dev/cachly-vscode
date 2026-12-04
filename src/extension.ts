@@ -634,12 +634,12 @@ function activateFull(context: vscode.ExtensionContext): void {
       const daysLeft = Math.ceil((expiresDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
       if (daysLeft <= 0) {
         void vscode.window.showWarningMessage(
-          '🧠 Cachly: your 14-day trial has ended. Your test Brain keeps running on the free tier with the same key. Link Account moves this Brain and its lessons into your cachly account.',
+          '🧠 Cachly: your trial period has ended — this Brain stays on the free tier, but stays tied to this key on this machine. Link Account moves this Brain and its lessons into your cachly account.',
           'Link Account',
         ).then((choice) => { if (choice === 'Link Account') void linkAccountCommand(); });
       } else if (daysLeft <= 7) {
         void vscode.window.showInformationMessage(
-          `🧠 Cachly: ${daysLeft} day${daysLeft === 1 ? '' : 's'} of your trial left. Afterwards your test Brain keeps running on the free tier with the same key.`,
+          `🧠 Cachly: ${daysLeft} day${daysLeft === 1 ? '' : 's'} left on your trial. Link Account moves this Brain and its lessons into your cachly account.`,
           'Link Account', 'Later',
         ).then((choice) => { if (choice === 'Link Account') void linkAccountCommand(); });
       }
@@ -903,7 +903,9 @@ async function pruefePostfach(): Promise<void> {
 // scheitern), und nach einem "Nicht mehr fragen". Ein "Spaeter" verstummt fuer
 // 14 Tage. Ein Hinweis, der sich wiederholt, wird weggeklickt statt gelesen.
 const ADRESSE_GEFRAGT_KEY = 'cachly.addressPromptState';
-const ADRESSE_SCHWELLE = 100;
+// 04.12.2026: von 100 auf 5 Lektionen gesenkt. Gemessen: 37 neue Sofort-Tests
+// in 7 Tagen, 0 Uebernahmen — kaum ein neuer Nutzer erreicht in Woche 1 100 Lektionen.
+const ADRESSE_SCHWELLE = 5;
 const ADRESSE_ERNEUT_NACH_MS = 14 * 24 * 60 * 60 * 1000;
 
 type AdressStand = { zuletzt: number; nie?: boolean };
@@ -932,9 +934,8 @@ async function frageNachAdresse(lessons: number, imNotbetrieb: boolean): Promise
   });
 
   const antwort = await vscode.window.showInformationMessage(
-    `🧠 Your Brain holds ${lessons} lessons — and we have no way to reach you. ` +
-    `This setup has no email attached, so you won't hear from us before your trial ends ` +
-    `or your Brain runs out of space. Linking an account takes about 20 seconds and keeps everything you have.`,
+    `🧠 Your Brain holds ${lessons} lessons on an anonymous test setup — with no account attached yet. ` +
+    `Link a free cachly account (about 20 seconds) to open the dashboard, sync across machines, and keep everything you saved.`,
     'Link account', 'Later', "Don't ask again",
   );
 
@@ -1046,11 +1047,15 @@ async function updateStatusBar() {
         : `${health.totalRecalls} recalls`;
       // 03.11.2026 (vscode-Nachtrag a): keine Token-Schaetzung in der Leiste, nur Gezaehltes.
       statusBarItem.text = `${icon} Brain: ${health.lessons} lessons · ${recallLabel}`;
+      const isTrialKey = cfg0.get<string>('apiKey', '').startsWith('cky_trial_');
       statusBarItem.tooltip = new vscode.MarkdownString(
         `**🧠 Brain active — learning from your work**\n\n` +
         `- 📚 **${health.lessons}** lessons remembered\n` +
         `- 🔁 **${health.totalRecalls}** recalls ${monthly ? `of ${health.recallLimit} this month` : 'all-time'}\n` +
         (sessionInjections > 0 ? `- 🔬 Ambient recall (session): ${sessionInjections} lessons surfaced\n` : '') + // 03.11.2026: Token-Zahl ist geschaetzt (Zeichen/4), steht nur noch im Panel
+        (isTrialKey
+          ? `\n🔗 _Unlinked test Brain — run **Cachly: Link Account** for dashboard access & cross-machine sync._\n`
+          : '') +
         (health.status === 'degraded'
           ? (showingSnapshot
             ? `\n⚠️ _Showing last known counts — reconnecting to your Brain…_\n`
@@ -1074,12 +1079,16 @@ async function updateStatusBar() {
     if (!alreadyShown && prevRecalls === 0 && health.totalRecalls > 0 && health.topLessons.length > 0) {
       const lesson = health.topLessons[0];
       await extensionContext.globalState.update(firstHitKey, true);
+      const isTrialKey = config2.get<string>('apiKey', '').startsWith('cky_trial_');
+      const buttons = isTrialKey ? ['Link Account', 'Show Brain', 'Dismiss'] : ['Show Brain', 'Dismiss'];
       const action = await vscode.window.showInformationMessage(
-        `🎉 First Brain hit! Recalled "${lesson.topic}". Your AI can use this lesson again.`,
-        'Show Brain',
-        'Dismiss',
+        isTrialKey
+          ? `🎉 First Brain hit! Recalled "${lesson.topic}". Link your free account to keep your lessons across machines.`
+          : `🎉 First Brain hit! Recalled "${lesson.topic}". Your AI can use this lesson again.`,
+        ...buttons,
       );
-      if (action === 'Show Brain') showBrainHealthPanel();
+      if (action === 'Link Account') void linkAccountCommand();
+      else if (action === 'Show Brain') showBrainHealthPanel();
     }
   } catch {
     statusBarItem.text = '$(brain) Brain: setup needed';
@@ -2041,7 +2050,7 @@ async function silentAutoSetup(context: vscode.ExtensionContext): Promise<boolea
     ).then(a => { if (a === 'Show Brain') showBrainHealthPanel(); });
   } else if (isTrial) {
     void vscode.window.showInformationMessage(
-      `🧠 14-day free Brain trial started! ${verbindungsSatz(copilot)}`,
+      `🧠 Test Brain ready on EU servers! ${verbindungsSatz(copilot)} Link your account anytime for dashboard & cross-machine sync.`,
       'Link Account', 'Later',
     ).then(async (choice) => {
       if (choice === 'Link Account') await linkAccountCommand();
@@ -2204,7 +2213,7 @@ export async function setupAICommand() {
 
       // Show "Link Account" banner — clicking upgrades the trial to a real account
       void vscode.window.showInformationMessage(
-        '🧠 Cachly Brain: test Brain started on EU servers. 14-day trial, then the free tier with the same key.',
+        '🧠 Cachly Brain: test Brain started on EU servers (free tier, 500 recalls/month). Link your account for dashboard access and cross-machine sync.',
         'Link Account',
         'Later',
       ).then(async (choice) => {

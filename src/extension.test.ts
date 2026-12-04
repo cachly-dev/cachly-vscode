@@ -938,6 +938,25 @@ describe('Statusleiste und Erstes-Treffer-Meldung zeigen keine Token-Zahlen', ()
     expect(m.text).not.toMatch(/tokens?/i);
     ext.deactivate();
   });
+
+  it('Sofort-Test-Schluessel (cky_trial_): First Brain hit bietet Link Account und Tooltip weist auf Verknuepfung hin', async () => {
+    gesundesBrain = true;
+    const root = neuesProjekt();
+    const { fake, ext } = await lade();
+    fake.zustand.ordner = [root];
+    fake.zustand.config['cachly.apiKey'] = TRIAL_KEY;
+    fake.zustand.config['cachly.instanceId'] = INSTANZ;
+    ext.activate(kontext());
+    await warteBis(() => fake.zustand.statusEintraege.some((e) => /5 lessons/.test(e.text)), 'Statusleiste mit Zaehlern');
+    const e = fake.zustand.statusEintraege.find((x) => /5 lessons/.test(x.text))!;
+    const tooltip = String((e.tooltip as unknown as { value?: string })?.value ?? e.tooltip ?? '');
+    expect(tooltip).toContain('Unlinked test Brain');
+    expect(tooltip).toContain('Link Account');
+    await warteBis(() => fake.zustand.meldungen.some((m) => /First Brain hit/.test(m.text)), 'Erstes-Treffer-Meldung');
+    const m = fake.zustand.meldungen.find((x) => /First Brain hit/.test(x.text))!;
+    expect(m.knoepfe).toContain('Link Account');
+    ext.deactivate();
+  });
 });
 
 describe('vscode-8: CI-Host', () => {
