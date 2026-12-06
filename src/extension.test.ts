@@ -60,6 +60,8 @@ let alleAbgelehntMit: number | undefined;
 const NEUE_INSTANZ = '99999999-aaaa-bbbb-cccc-000000000002';
 /** 28.11.2026: Feld `grund` in der 404-Antwort auf GET /instances/<INSTANZ>; leer = die API nennt keinen Grund. */
 let wegGrund: string | undefined;
+/** Wenn gesetzt, antwortet die Attrappe auf POST /instances/<INSTANZ>/learn mit 409 und diesem Text. */
+let lernenAbgelehnt409: string | undefined;
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -75,6 +77,9 @@ beforeAll(async () => {
           api_key: TRIAL_KEY, instance_id: trialOhneInstanz ? undefined : TRIAL_INSTANZ, trial: true,
           trial_ends_at: new Date(Date.now() + 14 * 864e5).toISOString(),
         }));
+      } else if (lernenAbgelehnt409 && req.method === 'POST' && req.url === `/api/v1/instances/${INSTANZ}/learn`) {
+        res.statusCode = 409;
+        res.end(JSON.stringify({ error: lernenAbgelehnt409, code: 'outcome_change_foreign' }));
       } else if (alleAbgelehntMit && (req.url ?? '').startsWith('/api/v1/instances')) {
         res.statusCode = alleAbgelehntMit;
         res.end('{"error":"abgelehnt"}');
@@ -123,6 +128,7 @@ beforeEach(() => {
   autoLegtAn = false;
   alleAbgelehntMit = undefined;
   wegGrund = undefined;
+  lernenAbgelehnt409 = undefined;
   heim = tmp('heim');
   (globalThis as { __CACHLY_TEST_HOME?: string }).__CACHLY_TEST_HOME = heim;
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
@@ -674,6 +680,38 @@ describe('vscode-4: abgelehnte Lektionen', () => {
     // Attrappe antwortet 404: jeder Durchlauf schickt nur EINE Lektion (ein Start-Durchlauf kann dazukommen)
     expect(anfragen.filter((a) => a.url.endsWith('/learn')).length).toBeLessThanOrEqual(2);
     expect((ctx.globalState.get('cachly.offlineLessonQueue') as unknown[]).length).toBe(3);
+    ext.deactivate();
+  });
+});
+
+describe('409 auf /learn: endgueltige Absage der API', () => {
+  const lektion = (n: number) => ({ topic: `t${n}`, outcome: 'failure', what_worked: 'w', source: 'vscode-manual', savedAt: n });
+  const SATZ = 'Another writer does not change a lesson\'s outcome: t1 is stored as success by @heinrich. Nothing was written.';
+
+  it('die Lektion fliegt aus der Warteschlange, der Nutzer liest den Text der API einmal, die uebrigen werden weiter gesendet', async () => {
+    lernenAbgelehnt409 = SATZ;
+    const { fake, ext } = await lade();
+    fake.zustand.config['cachly.apiKey'] = LIVE_KEY;
+    fake.zustand.config['cachly.instanceId'] = INSTANZ;
+    const ctx = kontext() as unknown as { globalState: { get(k: string, d?: unknown): unknown; update(k: string, v: unknown): Promise<void> } };
+    await ctx.globalState.update('cachly.offlineLessonQueue', [lektion(1), lektion(2), lektion(3)]);
+    ext.activate(ctx as never);
+    await vi.advanceTimersByTimeAsync(0);
+    anfragen.length = 0;
+    fake.zustand.meldungen.length = 0;
+    await ext.flushOfflineQueue();
+    expect((ctx.globalState.get('cachly.offlineLessonQueue') as unknown[]).length).toBe(0);
+    expect(anfragen.filter((a) => a.url.endsWith('/learn')).length).toBeGreaterThanOrEqual(1);
+    const texte = fake.zustand.meldungen.filter((m) => m.text.includes(SATZ));
+    // Der Start-Durchlauf von activate() und dieser Aufruf koennen je eine Meldung bringen; nie mehr als eine je Durchlauf.
+    expect(texte.length).toBeGreaterThanOrEqual(1);
+    expect(texte.length).toBeLessThanOrEqual(2);
+    expect(texte.every((m) => m.knoepfe.length === 0)).toBe(true); // kein "Connect Brain": Schluessel und Brain sind in Ordnung
+    // Ein zweiter Lauf hat nichts mehr zu senden.
+    anfragen.length = 0;
+    await ext.flushOfflineQueue();
+    expect(anfragen.filter((a) => a.url.endsWith('/learn'))).toHaveLength(0);
+    expect(fake.zustand.meldungen.filter((m) => m.text.includes(SATZ)).length).toBe(texte.length);
     ext.deactivate();
   });
 });

@@ -2,6 +2,13 @@
 
 ---
 
+## [0.14.2] – 2026-12-06 — *"A lesson the server refuses stays refused, and you are told once."*
+
+- When the cachly API answers HTTP 409 to a lesson (a topic that already exists as a team lesson, or a lesson from another writer whose outcome you tried to change), the lesson is no longer put in the offline queue. Until now it stayed there and was sent again at every sync, for ever. You see the server's sentence once; the rest of the queue is still sent.
+- `@cachly /save` shows the server's sentence instead of "HTTP 409".
+- Not covered: the same refusal in other editors (JetBrains) and the Obsidian plugin is is handled in the Obsidian plugin release; JetBrains is unchanged.
+- No change to commands or the rule check.
+
 ## [0.14.1] – 2026-12-04 — *"Linking a test Brain is one click away"*
 
 - **With a test key (`cky_trial_…`) the "First Brain hit" notification has a Link Account button.** The status bar tooltip also says that the Brain is not linked to an account yet.

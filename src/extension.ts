@@ -29,6 +29,7 @@ import { kontoPfad, liesKontoDatei, werteKontoAus } from './lib/konto';
 import {
   DASHBOARD_URL, ersatzAngelegtText, grundAusFehler, ersetzeKennungInOrdnern, brainWegText, ersatzFehlerText, ersetzeHeimInstanz, istSofortTestSchluessel,
 } from './lib/brainWeg';
+import { istLektionAbgelehnt, abweisungText } from './lib/lektionAbgelehnt';
 import { ergaenzeGitExclude, schreibeRegelwissen } from './lib/regelwissen';
 import {
   STARTWISSEN_FRIST_MS, STARTWISSEN_VERSUCHE, startwissenAufruf, startwissenFaellig, startwissenSchluessel,
@@ -170,6 +171,7 @@ export async function flushOfflineQueue(): Promise<number> {
   let brainWeg = false;
   let weggrund: string | undefined;
   const failed: OfflineLesson[] = [];
+  const abweisungen: string[] = [];
   for (const lesson of queue) {
     try {
       await apiPost(`${baseUrl}/api/v1/instances/${instanceId}/learn`, apiKey, {
@@ -178,6 +180,9 @@ export async function flushOfflineQueue(): Promise<number> {
       });
       synced++;
     } catch (e) {
+      // 409: endgueltige Absage der API (Team-Thema, fremdes Ergebnis). Die Lektion verlaesst die
+      // Warteschlange; der Nutzer liest den Text einmal (unten).
+      if (istLektionAbgelehnt(e)) { abweisungen.push(abweisungText(e)); continue; }
       failed.push(lesson);
       // vscode-4: Schluessel/Brain abgelehnt: die uebrigen nicht ebenfalls abschicken.
       // Alle Lektionen bleiben in der Warteschlange, bis ein gueltiger Schluessel da ist.
@@ -192,6 +197,9 @@ export async function flushOfflineQueue(): Promise<number> {
   }
 
   await extensionContext.globalState.update(OFFLINE_QUEUE_KEY, failed);
+  if (abweisungen.length > 0) {
+    void vscode.window.showWarningMessage(`🧠 cachly did not store ${abweisungen.length === 1 ? 'a queued lesson' : `${abweisungen.length} queued lessons`}: ${[...new Set(abweisungen)].join(' ')}`);
+  }
   // Erst NACH dem Speichern der Warteschlange: behandleBrainWeg schickt sie bei Erfolg selbst
   // noch einmal ab, und ein spaeteres Schreiben von `failed` wuerde sie doppelt hinterlassen.
   if (brainWeg) await behandleBrainWeg(baseUrl, apiKey, instanceId, '', weggrund);
@@ -1378,7 +1386,7 @@ function registerChatParticipant(context: vscode.ExtensionContext): void {
         });
         stream.markdown(`✓ Saved to your Brain: _${prompt}_`);
       } catch (e) {
-        stream.markdown(`✗ Couldn't save: ${(e as Error).message}`);
+        stream.markdown(`✗ Couldn't save: ${istLektionAbgelehnt(e) ? abweisungText(e) : (e as Error).message}`);
       }
       return {};
     }
@@ -1537,6 +1545,11 @@ async function saveLessonCommand(prefillTopic?: string, prefillWhatWorked?: stri
         updateStatusBar();
         return;
       } catch (e) {
+        // 409: die API hat die Lektion endgueltig abgelehnt. Nicht in die Warteschlange, einmal melden.
+        if (istLektionAbgelehnt(e)) {
+          void vscode.window.showWarningMessage(`🧠 Lesson not saved: ${abweisungText(e)}`);
+          return;
+        }
         // API unreachable — fall through to offline queue
         abgelehnt = istAbgelehnt(e);
         brainWeg = abgelehnt && (e as HttpError).status === 404;
