@@ -2,6 +2,12 @@
 
 ---
 
+## [0.14.4] – 2026-12-08 — *"Native GitHub Copilot Agent Mode MCP"*
+
+- **Fixed native GitHub Copilot MCP registration:** Declared `contributes.mcpServerDefinitionProviders` (`cachly.brain.remoteMcp`) in `package.json` so VS Code 1.99+ Copilot Agent Mode actually registers `https://mcp.cachly.dev/mcp` instead of silently throwing and dropping the provider.
+
+---
+
 ## [0.14.3] – 2026-12-08 — *"Security, stability & onboarding hardening"*
 
 - **Fixed hang on untitled/virtual tabs:** `findGitRoot()` now immediately returns `undefined` on non-absolute or non-`file:` paths instead of spinning infinitely when an `Untitled-1`, diff, or Output tab is focused.

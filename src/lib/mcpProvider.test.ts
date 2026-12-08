@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
-import { buildRemoteMcpSpec, registerNativeMcpProvider, REMOTE_MCP_URL } from './mcpProvider';
+import { buildRemoteMcpSpec, MCP_PROVIDER_ID, registerNativeMcpProvider, REMOTE_MCP_URL } from './mcpProvider';
 
 describe('mcpProvider', () => {
   it('returns null when no API key is configured', () => {
@@ -70,5 +72,13 @@ describe('mcpProvider', () => {
     expect(fired).toHaveBeenCalledTimes(1);
     handle.dispose();
     expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('declares MCP_PROVIDER_ID in sdk/vscode/package.json contributes.mcpServerDefinitionProviders', () => {
+    const pkg = JSON.parse(readFileSync(resolve(__dirname, '..', '..', 'package.json'), 'utf8')) as {
+      contributes?: { mcpServerDefinitionProviders?: Array<{ id: string; label?: string }> };
+    };
+    const providers = pkg.contributes?.mcpServerDefinitionProviders ?? [];
+    expect(providers.some((p) => p.id === MCP_PROVIDER_ID)).toBe(true);
   });
 });
