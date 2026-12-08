@@ -23,7 +23,7 @@ import { HOOK_BUENDEL } from './lib/ambient';
 import { anonKopf } from './lib/anonKopf';
 import { fuegeInMcpJsonEin, hatCachlyMcpEintrag } from './lib/mcpJson';
 import { erkenneGitHost, ersetzeStringWert, fuegeStringWertEin } from './lib/gitHost';
-import { frischeBuendelAuf, installiereAmbientHooks, installiereClsHook } from './lib/projektHooks';
+import { frischeBuendelAuf, installiereAmbientHooks, installiereClsHook, installiereCopilotHooks } from './lib/projektHooks';
 import { legeSchluesselImHeimAb, schluesselFingerabdruck, type HeimAblage } from './lib/schluessel';
 import { bereinigeAltbestand, type AltbestandErgebnis } from './lib/altbestand';
 import { editorFassung, programmName } from './lib/programm';
@@ -3013,6 +3013,9 @@ export async function writeWorkspaceFiles(baseUrl: string, apiKey: string, insta
   // so recall/briefing/auto-learn happen automatically, no manual calls.
   // Dieselben Skripte und dasselbe Buendel wie `setup`; kein Schluessel darin.
   await installiereAmbientHooks(targetRoot, instanceId, buendelPfad(), log);
+
+  // .github/hooks: dieselbe Einblendung fuer GitHub Copilot (lib/projektHooks.ts).
+  await installiereCopilotHooks(targetRoot, instanceId, buendelPfad(), log);
 
   // CI scaffold — auto-detect GitHub vs GitLab from the origin remote and write
   // the matching config (GitHub Action workflow or GitLab include). Idempotent.

@@ -2,6 +2,12 @@
 
 ---
 
+## [0.14.5] – 2026-12-08
+
+- **GitHub Copilot now gets the session briefing and per-prompt lessons:** the extension writes `.github/hooks/cachly-ambient.json`. VS Code does not read the Claude hooks by default, so installs from the Marketplace alone had none in Copilot.
+
+---
+
 ## [0.14.4] – 2026-12-08 — *"Native GitHub Copilot Agent Mode MCP"*
 
 - **Fixed native GitHub Copilot MCP registration:** Declared `contributes.mcpServerDefinitionProviders` (`cachly.brain.remoteMcp`) in `package.json` so VS Code 1.99+ Copilot Agent Mode actually registers `https://mcp.cachly.dev/mcp` instead of silently throwing and dropping the provider.

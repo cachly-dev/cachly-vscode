@@ -151,6 +151,79 @@ export async function installiereAmbientHooks(
   }
 }
 
+const COPILOT_DIR = '.github/hooks';
+const COPILOT_SKRIPT = 'cachly-ambient-copilot.mjs';
+const COPILOT_ZEITEN = { sessionStart: 30, userPromptSubmitted: 10, postToolUse: 5 } as const;
+
+/**
+ * Hooks fuer GitHub Copilot in `.github/hooks/`. VS Code liest die Claude-Hooks
+ * aus `.claude/settings.json` ab Werk NICHT (`chat.useClaudeHooks` = false):
+ * ohne diese Dateien gab es in Copilot weder Briefing noch Einblendung
+ * (Live-Test 08.12.2026, 0.14.4). Dasselbe Ergebnis wie `installCopilotHooks`
+ * in sdk/mcp; der Test vergleicht beide. Fremde Eintraege bleiben. Wirft nie.
+ */
+export async function installiereCopilotHooks(
+  root: string,
+  instanceId: string,
+  buendelQuelle: string,
+  log: Log = keinLog,
+): Promise<void> {
+  try {
+    const buendel = await fs.promises.readFile(buendelQuelle, 'utf8');
+    const hookDir = path.join(root, '.github', 'hooks');
+    const configPfad = path.join(hookDir, 'cachly-ambient.json');
+
+    // Erst die Konfiguration: laesst sie sich nicht lesen, bleibt alles unberuehrt.
+    let roh = '';
+    try { roh = await fs.promises.readFile(configPfad, 'utf8'); } catch { /* neu */ }
+    const vorhanden = roh.trim() ? JSON.parse(roh.replace(/^\uFEFF/, '')) : {};
+    const hooks: Record<string, unknown> = { ...(vorhanden.hooks ?? {}) };
+    for (const [ereignis, timeoutSec] of Object.entries(COPILOT_ZEITEN)) {
+      const alt = hooks[ereignis] ?? [];
+      if (!Array.isArray(alt)) throw new Error(`${ereignis} is not a list`);
+      hooks[ereignis] = [
+        ...alt.filter((h) => !String(h?.command ?? '').includes('cachly-ambient')),
+        { type: 'command', command: `node ${COPILOT_DIR}/${COPILOT_SKRIPT} ${ereignis}`, cwd: '.', timeoutSec },
+      ];
+    }
+    const datei = { ...vorhanden, version: typeof vorhanden.version === 'number' ? vorhanden.version : 1, hooks };
+
+    const skript = [
+      `#!/usr/bin/env node`,
+      `// cachly Ambient Recall — VS Code / Copilot ${AMBIENT_HOOK_VERSION}`,
+      `// Einblendung fuer VS Code / Copilot: ${Object.keys(COPILOT_ZEITEN).join(', ')}.`,
+      `// Blockiert nie: jeder Fehler endet mit Exit 0. Ruft das Buendel daneben`,
+      `// (${HOOK_BUENDEL}) in diesem Prozess.`,
+      `process.env.CACHLY_BRAIN_INSTANCE_ID = '${instanceId.replace(/[^A-Za-z0-9_-]/g, '')}';`,
+      `process.argv.push('--copilot');`,
+      `try {`,
+      `  await import('./${HOOK_BUENDEL}');`,
+      `} catch {`,
+      `  process.exit(0);`,
+      `}`,
+      ``,
+    ].join('\n');
+
+    await fs.promises.mkdir(hookDir, { recursive: true });
+    let geschrieben = false;
+    const schreibe = async (ziel: string, inhalt: string) => {
+      let alt = '';
+      try { alt = await fs.promises.readFile(ziel, 'utf8'); } catch { /* neu */ }
+      if (alt === inhalt) return;
+      await fs.promises.writeFile(ziel, inhalt, 'utf8');
+      geschrieben = true;
+    };
+    await schreibe(path.join(hookDir, HOOK_BUENDEL), buendel);
+    await schreibe(path.join(hookDir, COPILOT_SKRIPT), skript);
+    if (!roh || JSON.stringify(datei) !== JSON.stringify(vorhanden)) {
+      await schreibe(configPfad, JSON.stringify(datei, null, 2) + '\n');
+    }
+    if (geschrieben) log(`Copilot hooks installed/updated (${COPILOT_DIR}, ${AMBIENT_HOOK_VERSION})`);
+  } catch (e) {
+    log('Copilot hooks install skipped (non-critical)', (e as Error).message);
+  }
+}
+
 /**
  * Das Buendel in Projekten auffrischen, in denen schon eines liegt.
  *
@@ -174,8 +247,9 @@ export async function frischeBuendelAuf(ordner: string[], buendelQuelle: string,
     return [];
   }
   const geschrieben: string[] = [];
-  for (const o of new Set(ordner)) {
-    const ziel = path.join(o, '.claude', 'hooks', HOOK_BUENDEL);
+  const ziele = [...new Set(ordner)].flatMap((o) =>
+    ['.claude', '.github'].map((d) => path.join(o, d, 'hooks', HOOK_BUENDEL)));
+  for (const ziel of ziele) {
     let alt: string;
     try {
       alt = await fs.promises.readFile(ziel, 'utf8');
