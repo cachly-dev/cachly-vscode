@@ -174,7 +174,7 @@ The canonical command-to-capability map for this extension is generated from
 |---------|-------------|
 | `Cachly: Show Brain Health` | Open the full health panel with stats, storage, recalls |
 | `Cachly: Show Lessons` | Browse all stored lessons with severity + topic tags |
-| `Cachly: Quick Recall` | Fuzzy-search your Brain from inside VS Code |
+| `Cachly: Recall Lessons for This File` | Surface Brain lessons relevant to your active file |
 | `Cachly: Save Lesson` | Capture any solution or insight directly from the editor |
 | `Cachly: Refresh Brain` | Manually trigger a Brain sync |
 | `Cachly: Setup Brain` | Run the guided setup and sign-in |
@@ -189,7 +189,7 @@ The canonical command-to-capability map for this extension is generated from
 | `cachly.apiKey` | — | API key from [cachly.dev](https://cachly.dev) (auto-set by `npx @cachly-dev/mcp-server@latest autopilot`) |
 | `cachly.instanceId` | — | Brain instance ID (auto-set by `npx @cachly-dev/mcp-server@latest autopilot`) |
 | `cachly.refreshInterval` | `300` | Auto-refresh interval in seconds |
-| `cachly.showStatusBar` | `true` | Show/hide the status bar item |
+| `cachly.quietMode` | `false` | Suppress proactive popups while keeping status bar and Brain panel active |
 | `cachly.ambientLearning` | `true` | Enable automatic pattern detection and lesson prompts |
 | `cachly.codeLens` | `true` | Show Brain lesson hints at the top of matching files |
 | `cachly.postfach.hinweis` | `true` | Notify when another AI tool or a teammate leaves a message for this editor (checked once a minute) |
@@ -208,7 +208,7 @@ The extension is **free forever**. It connects to your cachly Brain:
 | **Team** | €15 per seat/month | from 3 seats |
 | **Business** | €29 per seat/month | from 10 seats, with SSO |
 
-Yearly prices and current limits: [cachly.dev/pricing](https://cachly.dev/pricing).
+Current plans and limits: [cachly.dev/pricing](https://cachly.dev/pricing).
 
 ✅ All plans: **German servers · GDPR-compliant · No credit card for Free**
 

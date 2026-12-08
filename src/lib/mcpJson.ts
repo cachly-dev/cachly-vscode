@@ -40,6 +40,27 @@ function istObjekt(v: unknown): v is Record<string, unknown> {
 }
 
 /**
+ * Prueft, ob eine vorhandene MCP-Konfiguration (.mcp.json, .vscode/mcp.json,
+ * .cursor/mcp.json, .zed/settings.json) bereits einen `cachly`-Eintrag hat.
+ * Gibt false zurueck, wenn die Datei nur andere MCP-Server enthaelt.
+ */
+export function hatCachlyMcpEintrag(text: string | undefined): boolean {
+  if (!text || text.trim() === '') return false;
+  const sauber = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  try {
+    const daten = parseJsonc(sauber) as unknown;
+    if (!istObjekt(daten)) return false;
+    for (const gruppe of ['mcpServers', 'servers', 'context_servers']) {
+      const container = daten[gruppe];
+      if (istObjekt(container) && SERVER_NAME in container) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+/**
  * Setzt den cachly-Eintrag in den Text einer `.mcp.json` und laesst alle
  * anderen Server und Felder stehen. Fehlt die Datei oder ist sie leer, beginnt
  * eine neue. Laesst sie sich nicht lesen, kommt undefined zurueck.

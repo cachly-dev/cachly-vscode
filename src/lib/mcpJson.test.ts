@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { cachlyMcpEintrag, entferneSchluesselAusMcpJson, fuegeInMcpJsonEin } from './mcpJson';
+import { cachlyMcpEintrag, entferneSchluesselAusMcpJson, fuegeInMcpJsonEin, hatCachlyMcpEintrag } from './mcpJson';
 
 const KEY = 'cky_live_abcdef1234567890';
 const INST = '8e03addd-a2d9-406e-bcbb-d6d8c938a3d0';
@@ -109,5 +109,20 @@ describe('entferneSchluesselAusMcpJson', () => {
     if (mit.zustand !== 'bereinigt' || ohne.zustand !== 'bereinigt') throw new Error('erwartet: bereinigt');
     expect(mit.text.endsWith('\n')).toBe(true);
     expect(ohne.text.endsWith('\n')).toBe(false);
+  });
+});
+
+describe('hatCachlyMcpEintrag', () => {
+  it('returns false when config only contains other MCP servers', () => {
+    const other = JSON.stringify({ mcpServers: { github: { command: 'npx', args: ['-y', 'gh'] } } });
+    expect(hatCachlyMcpEintrag(other)).toBe(false);
+    expect(hatCachlyMcpEintrag('')).toBe(false);
+    expect(hatCachlyMcpEintrag(undefined)).toBe(false);
+  });
+
+  it('detects cachly under mcpServers, servers, and context_servers (JSONC tolerant)', () => {
+    expect(hatCachlyMcpEintrag('{"mcpServers":{"cachly":{"command":"npx"}}}')).toBe(true);
+    expect(hatCachlyMcpEintrag('{\n// copilot\n"servers":{"cachly":{"command":"npx"}}\n}')).toBe(true);
+    expect(hatCachlyMcpEintrag('{"context_servers":{"cachly":{"command":"npx"}}}')).toBe(true);
   });
 });

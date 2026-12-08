@@ -47,7 +47,13 @@ export const AMBIENT_SCRIPT_MARKER = '.claude/hooks/cachly-ambient-';
 
 /** Escape a value for embedding inside a single-quoted JS string literal. */
 function jsString(s: string): string {
-  return s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  return s
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 }
 
 /**

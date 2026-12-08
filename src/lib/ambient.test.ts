@@ -43,8 +43,10 @@ describe('buildAmbientHook', () => {
     }
   });
 
-  it('escapes the instance id for a single-quoted JS string', () => {
+  it('escapes the instance id for a single-quoted JS string including line terminators', () => {
     expect(buildAmbientHook('Stop', "a'b\\c")).toContain("process.env.CACHLY_BRAIN_INSTANCE_ID = 'a\\'b\\\\c';");
+    const injected = buildAmbientHook('Stop', "id\nprocess.exit(1);\r\u2028\u2029");
+    expect(injected).toContain("process.env.CACHLY_BRAIN_INSTANCE_ID = 'id\\nprocess.exit(1);\\r\\u2028\\u2029';");
   });
 
   it('script names carry the shared upgrade marker', () => {

@@ -2,7 +2,7 @@
   "name": "cachly-brain",
   "displayName": "Cachly Brain",
   "description": "Explain it once. Every AI knows it. cachly keeps your project's rules, decisions and fixed bugs, for you and your team. Free plan; sign in once with GitHub, Google or e-mail.",
-  "version": "0.14.2",
+  "version": "0.14.3",
   "publisher": "cachly-dev",
   "icon": "images/logo.png",
   "galleryBanner": {
@@ -179,6 +179,7 @@
         "cachly.apiUrl": {
           "type": "string",
           "default": "https://api.cachly.dev",
+          "scope": "application",
           "description": "Cachly API base URL"
         },
         "cachly.refreshInterval": {

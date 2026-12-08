@@ -5,7 +5,8 @@ assistant remembers lessons, fixes and context across sessions, restarts and
 machines.
 
 When the extension starts, it asks you to sign in once in the browser (GitHub,
-Google or e-mail). A new account gets 14 days of the Solo plan, no credit card.
+Google or e-mail). The Free plan includes 1 Brain and 500 recalls/month with no
+credit card; paid Team and Business plans start with a 7-day trial.
 You can also paste an existing `cky_live_…` key. When the **status bar** at the
 bottom shows "Brain: N lessons · X recalls", you're connected.
 

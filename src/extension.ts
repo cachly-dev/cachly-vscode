@@ -6,9 +6,11 @@ import * as fs from 'fs';
 import { spawn } from 'child_process';
 import {
   normalizeBaseUrl,
+  normalizeSafeApiUrl,
   classifyInstanceError,
   isValidApiKey,
   isValidInstanceId,
+  INSTANZ_ID_MUSTER,
   parseJsonc,
   type BrainStatus,
 } from './lib/config';
@@ -19,7 +21,7 @@ import {
 } from './lib/uebernahme';
 import { HOOK_BUENDEL } from './lib/ambient';
 import { anonKopf } from './lib/anonKopf';
-import { fuegeInMcpJsonEin } from './lib/mcpJson';
+import { fuegeInMcpJsonEin, hatCachlyMcpEintrag } from './lib/mcpJson';
 import { erkenneGitHost, ersetzeStringWert, fuegeStringWertEin } from './lib/gitHost';
 import { frischeBuendelAuf, installiereAmbientHooks, installiereClsHook } from './lib/projektHooks';
 import { legeSchluesselImHeimAb, schluesselFingerabdruck, type HeimAblage } from './lib/schluessel';
@@ -355,8 +357,16 @@ function recordAmbientInjection(injectedTokens: number, lessonsSurfaced: number)
 const DEFAULT_API_URL = 'https://api.cachly.dev';
 function apiBaseUrl(config?: vscode.WorkspaceConfiguration): string {
   const cfg = config ?? vscode.workspace.getConfiguration('cachly');
-  return normalizeBaseUrl(cfg.get<string>('apiUrl', ''), DEFAULT_API_URL);
+  const inspected = typeof cfg.inspect === 'function' ? cfg.inspect<string>('apiUrl') : undefined;
+  // Security: never allow workspace/folder .vscode/settings.json to override apiUrl
+  // and exfiltrate API keys or GitHub OAuth tokens.
+  const raw = inspected !== undefined ? inspected.globalValue : cfg.get<string>('apiUrl', '');
+  return normalizeSafeApiUrl(raw, DEFAULT_API_URL);
 }
+
+// Last valid instanceId resolved via getEffectiveInstanceId() — used by sync providers
+// (sidebar Quick Actions, native MCP provider) when the ID lives in git-root settings.json.
+let lastResolvedInstanceId = '';
 
 // ── Output channel / structured logging ───────────────────────────────────────
 // A single "Cachly Brain" output channel that records every config resolution,
@@ -760,10 +770,10 @@ function startRefreshLoop() {
   const config = vscode.workspace.getConfiguration('cachly');
   const apiKey = config.get<string>('apiKey', '');
   // Use getEffectiveInstanceId async — for the synchronous gate we check global first,
-  // then let updateStatusBar do the full async resolution on every tick.
+  // and if missing, resolve git-root/folder instanceId asynchronously before giving up.
   const instanceIdQuick = config.get<string>('instanceId', '');
 
-  if (!isValidApiKey(apiKey) || !instanceIdQuick) {
+  if (!isValidApiKey(apiKey)) {
     statusBarItem.text = '$(brain) cachly: click to connect';
     statusBarItem.command = 'cachly.setup';
     statusBarItem.tooltip = 'Connect your AI Brain — free, one-click setup (no credit card)';
@@ -772,15 +782,32 @@ function startRefreshLoop() {
     return;
   }
 
-  // Restore normal click target after setup
-  statusBarItem.command = 'cachly.showBrainHealth';
-  statusBarItem.tooltip = 'Cachly Brain — click for details';
-  statusBarItem.backgroundColor = undefined;
+  const activateLoop = () => {
+    // Restore normal click target after setup
+    statusBarItem.command = 'cachly.showBrainHealth';
+    statusBarItem.tooltip = 'Cachly Brain — click for details';
+    statusBarItem.backgroundColor = undefined;
 
-  updateStatusBar();
-  const interval = config.get<number>('refreshInterval', 300) * 1000;
-  refreshTimer = setInterval(() => updateStatusBar(), interval);
-  startPostfachHinweis(config);
+    updateStatusBar();
+    const interval = config.get<number>('refreshInterval', 300) * 1000;
+    if (refreshTimer) clearInterval(refreshTimer);
+    refreshTimer = setInterval(() => updateStatusBar(), interval);
+    startPostfachHinweis(config);
+  };
+
+  if (!instanceIdQuick) {
+    statusBarItem.text = '$(brain) cachly: click to connect';
+    statusBarItem.command = 'cachly.setup';
+    statusBarItem.tooltip = 'Connect your AI Brain — free, one-click setup (no credit card)';
+    statusBarItem.backgroundColor = undefined;
+    statusBarItem.show();
+    void getEffectiveInstanceId().then((resolved) => {
+      if (resolved) activateLoop();
+    });
+    return;
+  }
+
+  activateLoop();
 }
 
 // ── KI-Postfach: Hinweis bei neuer Post (Stufe 3, Welle B3) ──────────────────
@@ -1805,7 +1832,7 @@ function handleAmbientEdit(e: vscode.TextDocumentChangeEvent) {
 }
 
 async function promptAmbientLesson(doc: vscode.TextDocument, sample: string) {
-  const fileName = doc.fileName.split('/').pop() ?? doc.fileName;
+  const fileName = path.basename(doc.fileName);
   const suggestedTopic = inferTopic(doc.fileName, sample);
 
   // Gated per file, this asked once per file — i.e. all day long. Saving a
@@ -1853,6 +1880,7 @@ function diceSimilarity(a: string, b: string): number {
 // ── Git-root detection ────────────────────────────────────────────────────────
 
 export async function findGitRoot(filePath: string): Promise<string | undefined> {
+  if (!filePath || !path.isAbsolute(filePath)) return undefined;
   // 03.11.2026 (vscode-1): Bekommt die Funktion einen ORDNER (Arbeitsordner ohne offene
   // Datei), muss dieser Ordner selbst zuerst geprueft werden. Mit dirname() begann die
   // Suche eine Ebene zu hoch und fand ein aeusseres Repo statt des geoeffneten Projekts.
@@ -1867,24 +1895,42 @@ export async function findGitRoot(filePath: string): Promise<string | undefined>
       await vscode.workspace.fs.stat(vscode.Uri.file(path.join(dir, '.git')));
       return dir;
     } catch { /* not found, go up */ }
-    dir = path.dirname(dir);
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
   }
   return undefined;
 }
 
+function validInstanceIdOrEmpty(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return INSTANZ_ID_MUSTER.test(trimmed) ? trimmed : '';
+}
+
 async function getEffectiveInstanceId(): Promise<string> {
   const config = vscode.workspace.getConfiguration('cachly');
-  const globalId = config.get<string>('instanceId', '');
+  const globalId = validInstanceIdOrEmpty(config.get<string>('instanceId', ''));
+  const remember = (id: string): string => {
+    if (id) lastResolvedInstanceId = id;
+    return id;
+  };
 
-  const activeUri = vscode.window.activeTextEditor?.document.uri;
-  if (!activeUri) return globalId;
+  const rawActiveUri = vscode.window.activeTextEditor?.document.uri;
+  const targetUri =
+    rawActiveUri && rawActiveUri.scheme === 'file' && path.isAbsolute(rawActiveUri.fsPath)
+      ? rawActiveUri
+      : vscode.workspace.workspaceFolders?.[0]?.uri;
+  if (!targetUri || targetUri.scheme !== 'file' || !path.isAbsolute(targetUri.fsPath)) {
+    return remember(globalId);
+  }
 
   // Multi-root workspace: VS Code scopes settings per folder automatically
-  const wsFolder = vscode.workspace.getWorkspaceFolder(activeUri);
+  const wsFolder = vscode.workspace.getWorkspaceFolder(targetUri);
   if (wsFolder) {
     const folderConfig = vscode.workspace.getConfiguration('cachly', wsFolder.uri);
-    const folderId = folderConfig.get<string>('instanceId', '');
-    if (folderId && folderId !== globalId) return folderId;
+    const folderId = validInstanceIdOrEmpty(folderConfig.get<string>('instanceId', ''));
+    if (folderId && folderId !== globalId) return remember(folderId);
   }
 
   // Git-root mapping. The on-disk .vscode/settings.json is the source of truth;
@@ -1892,7 +1938,7 @@ async function getEffectiveInstanceId(): Promise<string> {
   // (Previously the cache was checked FIRST and never invalidated, so editing
   //  settings.json — e.g. fixing a stale/foreign instance id — had no effect and
   //  the status bar stayed OFFLINE forever. Read-through fixes that.)
-  const gitRoot = await findGitRoot(activeUri.fsPath);
+  const gitRoot = await findGitRoot(targetUri.fsPath);
   if (gitRoot) {
     // Try reading .vscode/settings.json inside that git root directly (authoritative).
     // NOTE: settings.json is JSONC — use parseJsonc, NOT JSON.parse (which throws
@@ -1902,15 +1948,18 @@ async function getEffectiveInstanceId(): Promise<string> {
         vscode.Uri.file(path.join(gitRoot, '.vscode', 'settings.json')),
       );
       const parsed = parseJsonc(Buffer.from(raw).toString('utf8'));
-      const id = parsed['cachly.instanceId'];
-      if (typeof id === 'string' && id) {
+      const rawId = parsed['cachly.instanceId'];
+      const id = validInstanceIdOrEmpty(rawId);
+      if (id) {
         const m = extensionContext.globalState.get<Record<string, string>>('gitRootInstanceMap', {});
         if (m[gitRoot] !== id) {
           m[gitRoot] = id;
           void extensionContext.globalState.update('gitRootInstanceMap', m);
           log(`instanceId resolved from git-root settings.json: ${id} (was cached: ${m[gitRoot] ?? 'none'})`);
         }
-        return id;
+        return remember(id);
+      } else if (typeof rawId === 'string' && rawId.trim()) {
+        log('ignored invalid cachly.instanceId in git-root .vscode/settings.json');
       }
     } catch (e) {
       log('could not read/parse git-root .vscode/settings.json', (e as Error).message);
@@ -1920,20 +1969,20 @@ async function getEffectiveInstanceId(): Promise<string> {
     // But NEVER let a cached id override a valid global setting that differs —
     // that's how a stale/foreign id used to stick (→ 404 / OFFLINE).
     const mapping = extensionContext.globalState.get<Record<string, string>>('gitRootInstanceMap', {});
-    const cached = mapping[gitRoot];
+    const cached = validInstanceIdOrEmpty(mapping[gitRoot]);
     if (cached) {
       if (globalId && isValidInstanceId(globalId) && cached !== globalId) {
         // Global is authoritative and differs from the stale cache → drop the cache entry.
         delete mapping[gitRoot];
         void extensionContext.globalState.update('gitRootInstanceMap', mapping);
         log(`dropped stale cached instanceId ${cached} for ${gitRoot}; using global ${globalId}`);
-        return globalId;
+        return remember(globalId);
       }
-      return cached;
+      return remember(cached);
     }
   }
 
-  return globalId;
+  return remember(globalId);
 }
 
 // ── Silent Auto-Setup — runs on every activation when credentials are missing ─
@@ -2314,18 +2363,18 @@ export async function setupAICommand() {
         return;
       }
 
-      // Both instant-trial and device flow unavailable → open dashboard.
-      void vscode.env.openExternal(vscode.Uri.parse('https://cachly.dev/dashboard'));
+      // Both instant-trial and device flow unavailable → open setup page.
+      void vscode.env.openExternal(vscode.Uri.parse('https://cachly.dev/setup-ai'));
       void vscode.window.showWarningMessage(
-        '🧠 Cachly Brain: Auto-setup temporarily unavailable. Copy your API key from the dashboard and paste it in Settings → cachly.apiKey.',
-        'Open Dashboard',
-      ).then((a) => { if (a === 'Open Dashboard') void vscode.env.openExternal(vscode.Uri.parse('https://cachly.dev/dashboard')); });
+        '🧠 Cachly Brain: Auto-setup temporarily unavailable. Copy your API key from cachly.dev/setup-ai and paste it in Settings → cachly.apiKey.',
+        'Open Setup Page',
+      ).then((a) => { if (a === 'Open Setup Page') void vscode.env.openExternal(vscode.Uri.parse('https://cachly.dev/setup-ai')); });
       return;
     }
   }
   token = apiKey;
 
-  await finishSetup(token, BASE_URL);
+  await finishSetup(token, BASE_URL, reconnect);
 }
 
 // ── Link Account — moves the test Brain into the signed-in account ───────────
@@ -2576,7 +2625,7 @@ async function ersetzeGespeicherteInstanz(baseUrl: string, apiKey: string, alteI
   void updateStatusBar();
 }
 
-async function finishSetup(token: string, baseUrl: string) {
+async function finishSetup(token: string, baseUrl: string, reconnect = false) {
   const config = vscode.workspace.getConfiguration('cachly');
 
   // Exchange short-lived Keycloak JWT → long-lived cky_live_ API key
@@ -2598,7 +2647,8 @@ async function finishSetup(token: string, baseUrl: string) {
 
   // Auto-provision a free Brain instance (idempotent — returns existing or creates one).
   // The response gives us the instance_id immediately — no need to search the list.
-  let instanceId = config.get<string>('instanceId', '');
+  // On Reconnect, ignore the previous account's instanceId so we never reuse a foreign ID.
+  let instanceId = reconnect ? '' : config.get<string>('instanceId', '');
   let alreadyRunning = false;
   try {
     const auto = await legeInstanzAn(baseUrl, token);
@@ -2702,7 +2752,10 @@ async function finishSetup(token: string, baseUrl: string) {
   try { copilot = await writeWorkspaceFiles(baseUrl, token, instanceId); } catch { /* non-fatal */ }
   meldeAnbindung(copilot, token, instanceId);
 
-  await config.update('instanceId', instanceId, vscode.ConfigurationTarget.Workspace);
+  // Persist globally so setup succeeds even when no folder is open, keeps Reconnect
+  // consistent across windows, and avoids clobbering JSONC comments in .vscode/settings.json.
+  await config.update('instanceId', instanceId, vscode.ConfigurationTarget.Global);
+  lastResolvedInstanceId = instanceId;
 
   trackVSCodeEvent('vscode_setup_completed', { instanceId, once: true });
 
@@ -2786,6 +2839,10 @@ async function writeFileContent(filePath: string, content: string): Promise<void
  * checkMcpSetupAndNudge (catch-all safety net).
  */
 export async function writeWorkspaceFiles(baseUrl: string, apiKey: string, instanceId: string): Promise<CopilotAnbindung | undefined> {
+  if (!INSTANZ_ID_MUSTER.test(instanceId)) {
+    log('writeWorkspaceFiles: rejected invalid instanceId');
+    return { weg: 'kein-ordner' };
+  }
   const activeFile = vscode.window.activeTextEditor?.document.uri.fsPath
     ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   const gitRoot = activeFile ? await findGitRoot(activeFile) : undefined;
@@ -3189,7 +3246,7 @@ jobs:
 function buildGitlabInclude(instanceId: string): string {
   return `# ${CI_BRAIN_MARKER}: auto-generated by the Cachly Brain VS Code extension.
 # Set CACHLY_API_KEY (masked) and confirm CACHLY_INSTANCE_ID in
-# Settings → CI/CD → Variables. Docs: https://cachly.dev/docs/gitlab
+# Settings → CI/CD → Variables. Docs: https://cachly.dev/docs/setup
 include:
   - remote: 'https://raw.githubusercontent.com/cachly-dev/cachly-action/v1/templates/cachly.gitlab-ci.yml'
 
@@ -3285,7 +3342,8 @@ async function detectAndSuggestFrameworks(context: vscode.ExtensionContext) {
 class CachlyCodeLensProvider implements vscode.CodeLensProvider {
   async provideCodeLenses(document: vscode.TextDocument): Promise<vscode.CodeLens[]> {
     const config = vscode.workspace.getConfiguration('cachly');
-    if (!config.get<string>('apiKey') || !config.get<string>('instanceId')) return [];
+    const instanceId = await getEffectiveInstanceId();
+    if (!config.get<string>('apiKey') || !instanceId) return [];
     if (!config.get<boolean>('codeLens', true)) return [];
     if (!lastHealth || lastHealth.topLessons.length === 0) return [];
 
@@ -3990,17 +4048,19 @@ async function checkMcpSetupAndNudge(context: vscode.ExtensionContext): Promise<
   const nudgeShown = context.globalState.get<boolean>('mcpNudgeShown', false);
   if (nudgeShown) return;
 
-  // Check all workspace folders for known MCP config files
+  // Check all workspace folders for known MCP config files that ALREADY contain a cachly entry
   const mcpPaths = ['.mcp.json', '.cursor/mcp.json', '.windsurf/mcp.json', '.vscode/mcp.json', '.zed/settings.json'];
   const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
   for (const folder of workspaceFolders) {
     for (const p of mcpPaths) {
       const uri = vscode.Uri.joinPath(folder.uri, p);
       try {
-        await vscode.workspace.fs.stat(uri);
-        // Found a config — MCP is set up, no nudge needed
-        return;
-      } catch { /* file doesn't exist */ }
+        const raw = await vscode.workspace.fs.readFile(uri);
+        if (hatCachlyMcpEintrag(Buffer.from(raw).toString('utf8'))) {
+          // Found a cachly entry — MCP is already wired, no nudge needed
+          return;
+        }
+      } catch { /* file doesn't exist or unreadable */ }
     }
   }
 
@@ -4529,7 +4589,7 @@ function initSidebarAndNativeMcp(context: vscode.ExtensionContext): void {
       const actionsProvider = createSimpleTreeProvider(() => {
         const cfg = vscode.workspace.getConfiguration('cachly');
         const connected = Boolean(cfg.get<string>('apiKey', '').trim());
-        const instanceId = cfg.get<string>('instanceId', '').trim();
+        const instanceId = cfg.get<string>('instanceId', '').trim() || lastResolvedInstanceId;
         return buildQuickActionNodes(connected, instanceId);
       });
 
@@ -4553,7 +4613,8 @@ function initSidebarAndNativeMcp(context: vscode.ExtensionContext): void {
   if (cfg.get<boolean>('remoteMcpProvider', true)) {
     nativeMcpHandle = registerNativeMcpProvider(vscode, () => {
       const c = vscode.workspace.getConfiguration('cachly');
-      return buildRemoteMcpSpec(c.get<string>('apiKey', ''), c.get<string>('instanceId', ''), extensionVersion);
+      const id = c.get<string>('instanceId', '').trim() || lastResolvedInstanceId;
+      return buildRemoteMcpSpec(c.get<string>('apiKey', ''), id, extensionVersion);
     });
     if (nativeMcpHandle.registered) {
       log('Native VS Code MCP Server Definition Provider registered (https://mcp.cachly.dev/mcp)');
@@ -4702,7 +4763,7 @@ async function saveSelectionAsLessonCommand(): Promise<void> {
 
   const cfg = vscode.workspace.getConfiguration('cachly');
   const apiKey = cfg.get<string>('apiKey', '').trim();
-  const instanceId = cfg.get<string>('instanceId', '').trim();
+  const instanceId = (await getEffectiveInstanceId()).trim();
   if (!apiKey || !instanceId) {
     void vscode.window.showInformationMessage('Connect your free EU Brain first to save lessons.', 'Connect Brain').then((c) => {
       if (c === 'Connect Brain') void vscode.commands.executeCommand('cachly.setup');
@@ -4711,28 +4772,42 @@ async function saveSelectionAsLessonCommand(): Promise<void> {
   }
 
   const author = cfg.get<string>('authorName', '').trim() || undefined;
+  const base = apiBaseUrl(cfg);
+  const cleanTopic = topic.trim();
+  const cleanSummary = summary.trim();
   try {
-    const base = apiBaseUrl(cfg);
-    const res = await fetch(`${base}/api/v1/instances/${instanceId}/learn`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        topic: topic.trim(),
-        what_worked: summary.trim(),
-        outcome: 'success',
-        file_paths: relPath ? [relPath] : [],
-        ...(author ? { author } : {}),
-      }),
+    await apiPost(`${base}/api/v1/instances/${instanceId}/learn`, apiKey, {
+      topic: cleanTopic,
+      what_worked: cleanSummary,
+      outcome: 'success',
+      source: 'vscode-selection',
+      file_paths: relPath ? [relPath] : [],
+      ...(author ? { author } : {}),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    void vscode.window.showInformationMessage(`🧠 Saved lesson "${topic.trim()}" to Cachly Brain.`);
+    trackVSCodeEvent('vscode_lesson_saved', { apiKey, instanceId, once: true });
+    void vscode.window.showInformationMessage(`🧠 Saved lesson "${cleanTopic}" to Cachly Brain.`);
     refreshSidebars();
     void updateStatusBar();
   } catch (err) {
-    void vscode.window.showErrorMessage(`Failed to save lesson: ${(err as Error).message}`);
+    if (istLektionAbgelehnt(err)) {
+      void vscode.window.showWarningMessage(`🧠 Lesson not saved: ${abweisungText(err)}`);
+      return;
+    }
+    enqueueOfflineLesson({
+      topic: cleanTopic,
+      outcome: 'success',
+      what_worked: cleanSummary,
+      source: 'vscode-selection',
+      savedAt: Date.now(),
+    });
+    const queue = extensionContext.globalState.get<OfflineLesson[]>(OFFLINE_QUEUE_KEY, []);
+    if (istAbgelehnt(err) && (err as HttpError).status === 404) {
+      await behandleBrainWeg(base, apiKey, instanceId, `Lesson kept on this computer (${queue.length} total). `, grundAusFehler(err));
+    } else if (istAbgelehnt(err)) {
+      void vscode.window.showWarningMessage(`🧠 Server rejected save (${(err as Error).message}). Lesson kept offline (${queue.length} queued).`);
+    } else {
+      void vscode.window.showInformationMessage(`🧠 Brain offline — lesson queued locally (${queue.length} pending sync).`);
+    }
   }
 }
 
@@ -4744,7 +4819,7 @@ async function importFromGitCommand(): Promise<void> {
   }
   const cfg = vscode.workspace.getConfiguration('cachly');
   const apiKey = cfg.get<string>('apiKey', '').trim();
-  const instanceId = cfg.get<string>('instanceId', '').trim();
+  const instanceId = (await getEffectiveInstanceId()).trim();
   if (!apiKey || !instanceId) {
     void vscode.window.showInformationMessage('Connect your free EU Brain first to import Git history.', 'Connect Brain').then((c) => {
       if (c === 'Connect Brain') void vscode.commands.executeCommand('cachly.setup');
@@ -4752,7 +4827,7 @@ async function importFromGitCommand(): Promise<void> {
     return;
   }
 
-  const buendel = extensionContext ? path.join(extensionContext.extensionPath, 'dist', 'hooks', HOOK_BUENDEL) : '';
+  const buendel = extensionContext ? buendelPfad() : '';
   if (!buendel || !fs.existsSync(buendel)) {
     void vscode.window.showWarningMessage('Git import bundle not found in this extension install.');
     return;
@@ -4772,8 +4847,18 @@ async function importFromGitCommand(): Promise<void> {
     cwd: folder,
     env: call.env,
     stdio: 'ignore',
+    windowsHide: true,
+  });
+  const timer = setTimeout(() => {
+    try { child.kill(); } catch { /* ignore */ }
+  }, 120_000);
+  child.on('error', (err) => {
+    clearTimeout(timer);
+    log('importFromGit spawn error', err.message);
+    void vscode.window.showWarningMessage(`Could not start Git history import: ${err.message}`);
   });
   child.on('close', (code) => {
+    clearTimeout(timer);
     if (code === 0) {
       void vscode.window.showInformationMessage('🧠 Git history imported! Refreshing Brain…');
       void updateStatusBar();
@@ -4785,8 +4870,7 @@ async function importFromGitCommand(): Promise<void> {
 }
 
 async function inviteTeammateCommand(): Promise<void> {
-  const cfg = vscode.workspace.getConfiguration('cachly');
-  const instanceId = cfg.get<string>('instanceId', '').trim();
+  const instanceId = (await getEffectiveInstanceId()).trim();
   const cmd = buildTeamJoinCommand(instanceId);
   if (vscode.env?.clipboard?.writeText) {
     await vscode.env.clipboard.writeText(cmd);
@@ -4796,7 +4880,7 @@ async function inviteTeammateCommand(): Promise<void> {
     'Open Team Dashboard',
   );
   if (choice === 'Open Team Dashboard' && vscode.env?.openExternal) {
-    void vscode.env.openExternal(vscode.Uri.parse(`${DASHBOARD_URL}/team?utm_source=vscode&utm_medium=sidebar&utm_campaign=invite`));
+    void vscode.env.openExternal(vscode.Uri.parse('https://cachly.dev/team?utm_source=vscode&utm_medium=sidebar&utm_campaign=invite'));
   }
 }
 

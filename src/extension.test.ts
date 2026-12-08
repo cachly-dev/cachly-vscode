@@ -1072,3 +1072,29 @@ describe('Auto-Onboarding braucht einen Ordner', () => {
     ext.deactivate();
   });
 });
+
+describe('showstopper hardening (2026-12-08)', () => {
+  it('findGitRoot returns undefined immediately on relative/untitled paths instead of spinning', async () => {
+    const { ext } = await lade();
+    expect(await ext.findGitRoot('Untitled-1')).toBeUndefined();
+    expect(await ext.findGitRoot('')).toBeUndefined();
+    expect(await ext.findGitRoot('.')).toBeUndefined();
+  });
+
+  it('cachly.apiUrl is application-scoped in package.json to block workspace exfiltration', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
+    expect(pkg.contributes.configuration.properties['cachly.apiUrl'].scope).toBe('application');
+  });
+
+  it('writeWorkspaceFiles rejects malicious instanceId containing newlines or shell chars', async () => {
+    const root = neuesProjekt();
+    const { fake, ext } = await lade();
+    fake.zustand.ordner = [root];
+    ext.activate(kontext());
+    const res = await ext.writeWorkspaceFiles(attrappeUrl, LIVE_KEY, "evil\nprocess.exit(1)");
+    expect(res).toEqual({ weg: 'kein-ordner' });
+    expect(fs.existsSync(path.join(root, '.mcp.json'))).toBe(false);
+    expect(fs.existsSync(path.join(root, '.claude', 'hooks'))).toBe(false);
+    ext.deactivate();
+  });
+});

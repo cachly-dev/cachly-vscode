@@ -2,6 +2,15 @@
 
 ---
 
+## [0.14.3] – 2026-12-08 — *"Security, stability & onboarding hardening"*
+
+- **Fixed hang on untitled/virtual tabs:** `findGitRoot()` now immediately returns `undefined` on non-absolute or non-`file:` paths instead of spinning infinitely when an `Untitled-1`, diff, or Output tab is focused.
+- **Fixed `Cachly: Import Lessons from Git History`:** Now resolves the bundled hook from `hooks/` (instead of nonexistent `dist/hooks/`), uses the effective git-root instance ID, hides the Windows console window, and handles spawn errors/timeouts cleanly.
+- **Security — locked `cachly.apiUrl` to application scope & HTTPS:** Prevents cloned repositories' `.vscode/settings.json` from overriding `cachly.apiUrl` to exfiltrate API keys or GitHub OAuth tokens; rejects non-HTTPS remote URLs.
+- **Security — validated `cachly.instanceId` & hardened hook escaping:** Rejects invalid `instanceId` values before writing workspace/hook/CI files and escapes line terminators (`\r`, `\n`, `\u2028`, `\u2029`) in `.claude/hooks/*.mjs`.
+- **Fixed onboarding without open folder & Reconnect:** `finishSetup()` persists `instanceId` globally (preventing crashes when no folder is open and clearing stale IDs on Reconnect).
+- **Fixed broken links & MCP auto-wiring:** Updated dead `/dashboard`, `/instances/team`, and `/docs/gitlab` links; `checkMcpSetupAndNudge` now checks for an actual `cachly` entry instead of skipping projects that already configure other MCP servers; `saveSelectionAsLesson` now uses `apiPost()` with 409/404/offline-queue handling.
+
 ## [0.14.2] – 2026-12-06 — *"A lesson the server refuses stays refused, and you are told once."*
 
 - When the cachly API answers HTTP 409 to a lesson (a topic that already exists as a team lesson, or a lesson from another writer whose outcome you tried to change), the lesson is no longer put in the offline queue. Until now it stayed there and was sent again at every sync, for ever. You see the server's sentence once; the rest of the queue is still sent.
