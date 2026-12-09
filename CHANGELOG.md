@@ -2,6 +2,14 @@
 
 ---
 
+## [Unreleased]
+
+- **Inbox messages arrive within about a second:** the extension now keeps a live connection to the cachly inbox stream, so a message another AI tool or a teammate leaves for this editor shows up at once instead of up to a minute later. If the stream is unavailable (HTTP 404 or 429, no network), it falls back to the old once-a-minute check and reconnects on its own with a growing delay (5 s up to 5 min).
+- **New button "Open in chat" on inbox notifications:** it fills your chat input with the framed message; you press Enter yourself. Messages tagged as a handoff read "New handoff from ...". If your editor does not know the chat command, the text goes to the clipboard and the status bar says so. "Copy for chat" and "Dismiss" stay.
+- Not changed: nothing is sent to a chat by itself, and the version number is not bumped here.
+
+---
+
 ## [0.14.5] – 2026-12-08
 
 - **GitHub Copilot now gets the session briefing and per-prompt lessons:** the extension writes `.github/hooks/cachly-ambient.json`. VS Code does not read the Claude hooks by default, so installs from the Marketplace alone had none in Copilot.

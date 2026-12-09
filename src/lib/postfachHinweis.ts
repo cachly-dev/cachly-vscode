@@ -132,11 +132,16 @@ export function zeigeArt(ruhemodus: boolean, anzahl: number): 'keine' | 'statusl
   return anzahl > POSTFACH_EINZELHINWEISE ? 'sammel' : 'einzeln';
 }
 
+/** Hat die Nachricht den Tag `kind-handoff` (Uebergabe, nicht nur Info)? */
+export function istUebergabe(n: PostfachNachricht): boolean {
+  return (n.tags ?? []).some((t) => typeof t === 'string' && t.toLowerCase() === 'kind-handoff');
+}
+
 /** Zeile fuer den Hinweis: Absender und der Anfang der Bitte. */
 export function hinweisText(n: PostfachNachricht, an: string): string {
   const text = einzeilig(n.what_worked ?? '');
   const vorschau = text.length > POSTFACH_VORSCHAU_ZEICHEN ? `${text.slice(0, POSTFACH_VORSCHAU_ZEICHEN)}…` : text;
-  return `📬 New message from ${absenderVon(n)} for ${an}${vorschau ? `: ${vorschau}` : ''}`;
+  return `📬 New ${istUebergabe(n) ? 'handoff' : 'message'} from ${absenderVon(n)} for ${an}${vorschau ? `: ${vorschau}` : ''}`;
 }
 
 /** Sammelhinweis, wenn mehr als POSTFACH_EINZELHINWEISE auf einmal kommen. */

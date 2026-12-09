@@ -55,6 +55,8 @@ import {
   POSTFACH_HINWEIS_TAKT_MS, abrufPfad, chatText, hinweisLeser, hinweisText,
   neuePost, postfachNameFuer, quittung, sammelText, zeigeArt, type PostfachNachricht,
 } from './lib/postfachHinweis';
+import { PostfachStromLaeufer, stromPfad, type StromAntwort } from './lib/postfachStrom';
+import { oeffneImChat } from './lib/postfachChat';
 
 interface TopLesson {
   topic: string;
@@ -824,20 +826,80 @@ let postfachPauseBis = 0;
 const POSTFACH_FEHLER_PAUSE_MS = 30 * 60 * 1000;
 
 let postfachErster: NodeJS.Timeout | undefined;
+// Live-Strom (Paket C3): weckt pruefePostfach in unter einer Sekunde. Solange er
+// steht, ruht der 60-s-Abruf; faellt er aus, springt der Abruf wieder an.
+let postfachStrom: PostfachStromLaeufer | undefined;
+let postfachNochmal = false;
 
 function stopPostfachHinweis(): void {
   if (postfachTimer) clearInterval(postfachTimer);
   if (postfachErster) clearTimeout(postfachErster);
   postfachTimer = undefined;
   postfachErster = undefined;
+  postfachStrom?.stop();
+  postfachStrom = undefined;
+  postfachNochmal = false;
+}
+
+/** Oeffnet GET .../postfach/strom. Antwort ist ein Strom von Stuecken; schliesse() zerstoert die Verbindung. */
+function oeffnePostfachStrom(url: string, apiKey: string): Promise<StromAntwort> {
+  return new Promise((resolve, reject) => {
+    const mod = new URL(url).protocol === 'https:' ? https : http;
+    const req = mod.get(url, {
+      headers: { 'Authorization': `Bearer ${apiKey}`, 'Accept': 'text/event-stream', 'Cache-Control': 'no-cache', 'User-Agent': userAgent() },
+    }, (res) => {
+      const ra = Number.parseInt(String(res.headers['retry-after'] ?? ''), 10);
+      resolve({
+        status: res.statusCode ?? 0,
+        retryAfterS: Number.isFinite(ra) ? ra : undefined,
+        stuecke: res,
+        schliesse: () => { res.destroy(); req.destroy(); },
+      });
+    });
+    req.setTimeout(15_000, () => req.destroy(new Error('connect timeout')));
+    req.on('error', reject);
+  });
+}
+
+async function starteStrom(): Promise<void> {
+  if (postfachStrom) return;
+  const config = vscode.workspace.getConfiguration('cachly');
+  const apiKey = config.get<string>('apiKey', '');
+  const instanceId = await getEffectiveInstanceId();
+  if (postfachStrom || !isValidApiKey(apiKey) || !instanceId) return;
+  const url = `${apiBaseUrl(config)}${stromPfad(
+    instanceId,
+    postfachNameFuer(programmName(vscode.env.appName), config.get<string>('postfach.name', '')),
+    hinweisLeser(vscode.env.machineId, postfachArbeitsbereich()),
+  )}`;
+  postfachStrom = new PostfachStromLaeufer({
+    // Schluessel und Brain werden bei jedem Versuch frisch gelesen, falls sie sich aendern.
+    oeffne: () => oeffnePostfachStrom(url, vscode.workspace.getConfiguration('cachly').get<string>('apiKey', apiKey)),
+    beiPost: () => { void pruefePostfach(); },
+    beiZustand: (live, grund) => {
+      log(`postfach strom: ${live ? 'live' : 'aus'} (${grund})`);
+      if (!live) void pruefePostfach(); // Luecke schliessen, dann haelt der 60-s-Abruf
+    },
+    setzeTimer: (fn, ms) => setTimeout(fn, ms),
+    loescheTimer: (h) => clearTimeout(h as NodeJS.Timeout),
+    zufall: Math.random,
+    log,
+  });
+  postfachStrom.start();
 }
 
 function startPostfachHinweis(config: vscode.WorkspaceConfiguration): void {
   stopPostfachHinweis();
   if (!config.get<boolean>('postfach.hinweis', true)) return;
   // Erster Abruf nach 15 s: der Start der Erweiterung hat Vorrang.
-  postfachErster = setTimeout(() => { void pruefePostfach(); }, 15_000);
-  postfachTimer = setInterval(() => { void pruefePostfach(); }, POSTFACH_HINWEIS_TAKT_MS);
+  postfachErster = setTimeout(() => {
+    void pruefePostfach();
+    void starteStrom().catch((e) => log(`postfach strom: ${String(e)}`));
+  }, 15_000);
+  postfachTimer = setInterval(() => {
+    if (postfachStrom?.istLive) return; // der Strom meldet neue Post selbst
+    void pruefePostfach();
+  }, POSTFACH_HINWEIS_TAKT_MS);
 }
 
 function postfachArbeitsbereich(): string {
@@ -847,7 +909,9 @@ function postfachArbeitsbereich(): string {
 }
 
 async function pruefePostfach(): Promise<void> {
-  if (postfachLaeuft || Date.now() < postfachPauseBis) return;
+  if (Date.now() < postfachPauseBis) return;
+  // Kommt der Wecker des Stroms, waehrend ein Abruf laeuft: danach gleich nochmal.
+  if (postfachLaeuft) { postfachNochmal = true; return; }
   postfachLaeuft = true;
   try {
     const config = vscode.workspace.getConfiguration('cachly');
@@ -889,13 +953,29 @@ async function pruefePostfach(): Promise<void> {
         vscode.window.setStatusBarMessage('$(clippy) cachly: message copied. Paste it into your chat.', 5000);
       });
     };
+    // "Open in chat" steht vorn und ist damit der Hauptknopf. Es fuellt nur das
+    // Eingabefeld; gesendet wird nichts. Ohne Chat-Befehl: Zwischenablage.
+    const imChat = (auswahl: PostfachNachricht[]) => {
+      void oeffneImChat(chatText(auswahl, an), {
+        alleBefehle: () => vscode.commands.getCommands(true),
+        fuehreAus: (befehl, ...args) => vscode.commands.executeCommand(befehl, ...args),
+        schreibeZwischenablage: (t) => vscode.env.clipboard.writeText(t),
+        statusHinweis: (t, ms) => { vscode.window.setStatusBarMessage(t, ms); },
+      });
+    };
     if (art === 'sammel') {
-      void vscode.window.showInformationMessage(sammelText(neu, an), 'Copy all for chat', 'Dismiss')
-        .then((wahl) => { if (wahl === 'Copy all for chat') kopiere(neu); });
+      void vscode.window.showInformationMessage(sammelText(neu, an), 'Open all in chat', 'Copy all for chat', 'Dismiss')
+        .then((wahl) => {
+          if (wahl === 'Open all in chat') imChat(neu);
+          else if (wahl === 'Copy all for chat') kopiere(neu);
+        });
     } else {
       for (const n of neu) {
-        void vscode.window.showInformationMessage(hinweisText(n, an), 'Copy for chat', 'Dismiss')
-          .then((wahl) => { if (wahl === 'Copy for chat') kopiere([n]); });
+        void vscode.window.showInformationMessage(hinweisText(n, an), 'Open in chat', 'Copy for chat', 'Dismiss')
+          .then((wahl) => {
+            if (wahl === 'Open in chat') imChat([n]);
+            else if (wahl === 'Copy for chat') kopiere([n]);
+          });
       }
     }
 
@@ -905,6 +985,7 @@ async function pruefePostfach(): Promise<void> {
     log(`postfach: ${String(e)}`);
   } finally {
     postfachLaeuft = false;
+    if (postfachNochmal) { postfachNochmal = false; void pruefePostfach(); }
   }
 }
 
