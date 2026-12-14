@@ -83,6 +83,16 @@ export async function liesHeimSchluessel(home: string = homedir(), dateien: Date
   }
 }
 
+/** Die Brain-Kennung, die im Heimordner neben GENAU diesem Schluessel steht. Wirft nie. */
+export async function liesHeimKennung(apiKey: string, home: string = homedir(), dateien: DateiZugriff = nodeDateiZugriff): Promise<string | undefined> {
+  try {
+    const inhalt = lesbarerInhalt(await dateien.lesen(credentialsDateiPfad(home)));
+    return echt(inhalt?.apiKey) === apiKey.trim() ? echt(inhalt?.instanceId) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Legt den Schluessel in `~/.cachly/credentials.json` ab. Wirft nie.
  * Schreibt nur, wenn sich etwas aendert; die Datei ist nur fuer den Besitzer

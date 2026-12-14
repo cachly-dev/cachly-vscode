@@ -97,6 +97,10 @@
         "title": "Cachly: Link Account (keep your lessons)"
       },
       {
+        "command": "cachly.fixConnection",
+        "title": "Cachly: Fix Connection"
+      },
+      {
         "command": "cachly.resetAuth",
         "title": "Cachly: Sign Out (reset stored API key)"
       },

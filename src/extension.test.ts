@@ -57,6 +57,8 @@ let autoFehler: { status: number; body: unknown } | undefined;
 let autoLegtAn = false;
 /** Wenn gesetzt, lehnt die Attrappe jede Anfrage an /api/v1/instances/... mit diesem Status ab (401/403). */
 let alleAbgelehntMit: number | undefined;
+/** Feld `reason` der Abweisung (api/internal/middleware/apikey_auth.go); leer = die API nennt keinen Grund. */
+let abweisungsGrund: string | undefined;
 const NEUE_INSTANZ = '99999999-aaaa-bbbb-cccc-000000000002';
 /** 28.11.2026: Feld `grund` in der 404-Antwort auf GET /instances/<INSTANZ>; leer = die API nennt keinen Grund. */
 let wegGrund: string | undefined;
@@ -82,7 +84,7 @@ beforeAll(async () => {
         res.end(JSON.stringify({ error: lernenAbgelehnt409, code: 'outcome_change_foreign' }));
       } else if (alleAbgelehntMit && (req.url ?? '').startsWith('/api/v1/instances')) {
         res.statusCode = alleAbgelehntMit;
-        res.end('{"error":"abgelehnt"}');
+        res.end(JSON.stringify({ error: 'abgelehnt', ...(abweisungsGrund ? { reason: abweisungsGrund } : {}) }));
       } else if (req.method === 'POST' && req.url === '/api/v1/instances/auto' && (autoLegtAn || autoFehler)) {
         if (autoFehler) { res.statusCode = autoFehler.status; res.end(JSON.stringify(autoFehler.body)); }
         else res.end(JSON.stringify({ instance_id: NEUE_INSTANZ, created: true }));
@@ -127,6 +129,7 @@ beforeEach(() => {
   autoFehler = undefined;
   autoLegtAn = false;
   alleAbgelehntMit = undefined;
+  abweisungsGrund = undefined;
   wegGrund = undefined;
   lernenAbgelehnt409 = undefined;
   heim = tmp('heim');
@@ -1096,5 +1099,117 @@ describe('showstopper hardening (2026-12-08)', () => {
     expect(fs.existsSync(path.join(root, '.mcp.json'))).toBe(false);
     expect(fs.existsSync(path.join(root, '.claude', 'hooks'))).toBe(false);
     ext.deactivate();
+  });
+});
+
+describe('q12: abgelehnter Schluessel fuehrt mit einem Klick zur Loesung', () => {
+  const ANDERE_INSTANZ = '77777777-aaaa-bbbb-cccc-000000000007';
+  const statusText = (fake: Awaited<ReturnType<typeof lade>>['fake']) =>
+    fake.zustand.statusEintraege.map((e) => `${e.text}\n${String((e.tooltip as unknown as { value?: string })?.value ?? e.tooltip ?? '')}`).join('\n');
+
+  async function aufbau(status: number, grund: string, instanz = INSTANZ) {
+    alleAbgelehntMit = status;
+    abweisungsGrund = grund;
+    const root = neuesProjekt();
+    const { fake, ext } = await lade();
+    fake.zustand.ordner = [root];
+    fake.zustand.config['cachly.apiKey'] = LIVE_KEY;
+    fake.zustand.config['cachly.instanceId'] = instanz;
+    return { root, fake, ext };
+  }
+
+  it('unknown_key: eigener Text, "Reconnect" startet direkt die Anmeldung ohne Rueckfrage', async () => {
+    const { fake, ext } = await aufbau(401, 'unknown_key');
+    fake.zustand.antwort = (_t, knoepfe) => (knoepfe.includes('Reconnect') ? 'Reconnect' : undefined);
+    ext.activate(kontext());
+    await warteBis(() => anfragen.some((a) => a.url === '/auth/device'), 'Anmeldung gestartet');
+    const m = fake.zustand.meldungen.find((x) => /does not know this API key/.test(x.text));
+    expect(m).toBeDefined();
+    expect(m!.knoepfe).toContain('Reconnect');
+    // Kein zweiter Dialog "already connected ... Reconnect with a different account?"
+    expect(fake.zustand.meldungen.some((x) => /already connected/.test(x.text))).toBe(false);
+    ext.deactivate();
+  });
+
+  it('instance_mismatch: kein "expired", ein Klick uebernimmt die Brain-Kennung aus dem Heimordner', async () => {
+    fs.mkdirSync(homeDatei('.cachly'), { recursive: true });
+    fs.writeFileSync(homeDatei('.cachly', 'credentials.json'), JSON.stringify({ apiKey: LIVE_KEY, instanceId: INSTANZ }));
+    const { fake, ext } = await aufbau(403, 'instance_mismatch', ANDERE_INSTANZ);
+    fake.zustand.antwort = (_t, knoepfe) => (knoepfe.includes('Fix Brain ID') ? 'Fix Brain ID' : undefined);
+    ext.activate(kontext());
+    await warteBis(() => fake.zustand.config['cachly.instanceId'] === INSTANZ, 'Kennung umgestellt');
+    const alles = `${statusText(fake)}\n${fake.zustand.meldungen.map((m) => m.text).join('\n')}`;
+    expect(alles).toMatch(/different Brain/);
+    expect(alles).not.toMatch(/expired|revoked/i);
+    expect(anfragen.some((a) => a.url === '/auth/device')).toBe(false);
+    ext.deactivate();
+  });
+
+  it('die Meldung kommt je Grund nur einmal, nicht bei jedem Aktualisieren', async () => {
+    const { fake, ext } = await aufbau(401, 'revoked');
+    ext.activate(kontext());
+    await warteBis(() => fake.zustand.meldungen.some((m) => /API key was removed/.test(m.text)), 'erste Meldung');
+    await fake.zustand.befehle.get('cachly.refreshBrain')!();
+    await fake.zustand.befehle.get('cachly.refreshBrain')!();
+    expect(fake.zustand.meldungen.filter((m) => /API key was removed/.test(m.text))).toHaveLength(1);
+    ext.deactivate();
+  });
+
+  it('der Knopf in der Statuszeile oeffnet dieselbe Hilfe noch einmal', async () => {
+    const { fake, ext } = await aufbau(401, 'revoked');
+    ext.activate(kontext());
+    await warteBis(() => fake.zustand.statusEintraege.some((e) => e.command === 'cachly.fixConnection')
+      && fake.zustand.meldungen.some((m) => /API key was removed/.test(m.text)), 'Statuszeile mit Hilfe und erste Meldung');
+    const vorher = fake.zustand.meldungen.filter((m) => /API key was removed/.test(m.text)).length;
+    await fake.zustand.befehle.get('cachly.fixConnection')!();
+    expect(fake.zustand.meldungen.filter((m) => /API key was removed/.test(m.text)).length).toBe(vorher + 1);
+    ext.deactivate();
+  });
+});
+
+describe('q12: an ein Brain gebundener Schluessel in der Einrichtung', () => {
+  it('403 instance_mismatch beim Anlegen: Brain aus dem Heimordner, kein "Sign out"', async () => {
+    fs.mkdirSync(homeDatei('.cachly'), { recursive: true });
+    fs.writeFileSync(homeDatei('.cachly', 'credentials.json'), JSON.stringify({ apiKey: LIVE_KEY, instanceId: INSTANZ }));
+    autoFehler = { status: 403, body: { error: 'x', reason: 'instance_mismatch' } };
+    gesundesBrain = true;
+    const root = neuesProjekt();
+    const { fake, ext } = await lade();
+    fake.zustand.ordner = [root];
+    fake.zustand.config['cachly.apiKey'] = LIVE_KEY;
+    ext.activate(kontext());
+    await warteBis(() => fake.zustand.config['cachly.instanceId'] === INSTANZ, 'Kennung aus dem Heimordner');
+    expect(fake.zustand.meldungen.some((m) => m.knoepfe.includes('Sign out'))).toBe(false);
+    expect(fake.zustand.meldungen.some((m) => /could not be created/.test(m.text))).toBe(false);
+    ext.deactivate();
+  });
+});
+
+describe('q12: "Save your Trial Brain" im Brain-Panel', () => {
+  const gesund = (mehr: Record<string, unknown>) => ({
+    lessons: 7, contexts: 0, lastSession: null, status: 'healthy', tier: 'free', totalRecalls: 0, recallLimit: -1,
+    topLessons: [], topics: [], memoryUsedBytes: 0, memoryLimitBytes: 0, memoryUsedPct: 0, iqBoostPct: 0,
+    teamAuthors: [], crystal: null, pendingLessons: 0, goodwillMessage: null, notice: null, insights: null, ...mehr,
+  }) as never;
+
+  it('Test-Brain ab 5 Lektionen: Banner mit Zahl und 1-Klick-Link', async () => {
+    const { ext } = await lade();
+    const html = ext.buildHealthHtml(gesund({ testBrain: true }));
+    expect(html).toContain('Save your Trial Brain (7 lessons learned)');
+    expect(html).toMatch(/data-cmd="link"[^>]*>Save to free account</);
+  });
+
+  it('nicht bei verknuepftem Konto, nicht bei weniger als 5 Lektionen, nicht doppelt neben dem Server-Satz', async () => {
+    const { ext } = await lade();
+    expect(ext.buildHealthHtml(gesund({ testBrain: false }))).not.toContain('Save your Trial Brain');
+    expect(ext.buildHealthHtml(gesund({ testBrain: true, lessons: 4 }))).not.toContain('Save your Trial Brain');
+    expect(ext.buildHealthHtml(gesund({ testBrain: true, notice: 'Link your account.' }))).not.toContain('Save your Trial Brain');
+  });
+
+  it('abgelehnter Schluessel: das Panel nennt den Grund und hat einen Knopf', async () => {
+    const { ext } = await lade();
+    const html = ext.buildHealthHtml(gesund({ status: 'setup_needed', abweisung: 'instance_mismatch' }));
+    expect(html).toContain('different Brain');
+    expect(html).toContain('data-cmd="fixConnection"');
   });
 });

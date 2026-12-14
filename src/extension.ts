@@ -24,7 +24,8 @@ import { anonKopf } from './lib/anonKopf';
 import { fuegeInMcpJsonEin, hatCachlyMcpEintrag } from './lib/mcpJson';
 import { erkenneGitHost, ersetzeStringWert, fuegeStringWertEin } from './lib/gitHost';
 import { frischeBuendelAuf, installiereAmbientHooks, installiereClsHook, installiereCopilotHooks } from './lib/projektHooks';
-import { legeSchluesselImHeimAb, schluesselFingerabdruck, type HeimAblage } from './lib/schluessel';
+import { legeSchluesselImHeimAb, liesHeimKennung, schluesselFingerabdruck, type HeimAblage } from './lib/schluessel';
+import { hilfeZu, hilfeZuFehler, type SchluesselGrund } from './lib/schluesselHilfe';
 import { bereinigeAltbestand, type AltbestandErgebnis } from './lib/altbestand';
 import { editorFassung, programmName } from './lib/programm';
 import { kontoPfad, liesKontoDatei, werteKontoAus } from './lib/konto';
@@ -109,6 +110,10 @@ interface BrainHealth {
   goodwillMessage: string | null;
   notice: string | null;
   insights: BrainInsights | null;
+  /** Sofort-Test-Schluessel: noch kein Konto dahinter. */
+  testBrain?: boolean;
+  /** Warum die API den Schluessel abgelehnt hat (nur bei status `setup_needed`). */
+  abweisung?: SchluesselGrund;
 }
 
 interface BrainInsights {
@@ -527,6 +532,7 @@ function activateFull(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('cachly.saveLesson', saveLessonCommand),
     vscode.commands.registerCommand('cachly.setupAI', setupAICommand),
     vscode.commands.registerCommand('cachly.setup', setupAICommand),
+    vscode.commands.registerCommand('cachly.fixConnection', behebeVerbindung),
     vscode.commands.registerCommand('cachly.linkAccount', linkAccountCommand),
     vscode.commands.registerCommand('cachly.recallForFile', recallForFileCommand),
     vscode.commands.registerCommand('cachly.resetAuth', resetAuthCommand),
@@ -933,6 +939,8 @@ async function pruefePostfach(): Promise<void> {
         postfachPauseBis = Date.now() + POSTFACH_FEHLER_PAUSE_MS;
         log(`postfach: HTTP ${status}, pause 30 min`);
       }
+      const grund = hilfeZuFehler(e);
+      if (grund) void meldeAbweisung(grund);
       return;
     }
 
@@ -1114,13 +1122,14 @@ async function updateStatusBar() {
     void frageNachAdresse(health.lessons, showingSnapshot);
 
     if (health.status === 'setup_needed') {
-      statusBarItem.text = '$(warning) Brain: re-auth needed';
-      statusBarItem.tooltip = new vscode.MarkdownString(
-        `**🔐 Brain needs re-authentication**\n\nYour API key looks expired or revoked. Click to reconnect — takes 10 seconds.`,
-      );
-      statusBarItem.command = 'cachly.setup';
+      const grund = health.abweisung ?? 'rejected';
+      const hilfe = hilfeZu(grund, false);
+      statusBarItem.text = `$(warning) Brain: ${hilfe.kurz}`;
+      statusBarItem.tooltip = new vscode.MarkdownString(`**🔐 ${hilfe.satz}**\n\n_Click to fix it._`);
+      statusBarItem.command = 'cachly.fixConnection';
       statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
       statusBarItem.show();
+      void meldeAbweisung(grund);
       return;
     }
 
@@ -1241,6 +1250,7 @@ async function fetchBrainHealth(): Promise<BrainHealth> {
   };
 
   if (!isValidApiKey(apiKey) || !instanceId) return result;
+  result.testBrain = istSofortTestSchluessel(apiKey);
 
   // Instance fetch with one transient-retry — a single network blip or slow
   // container restart must not flip the status bar to OFFLINE permanently.
@@ -1250,7 +1260,8 @@ async function fetchBrainHealth(): Promise<BrainHealth> {
     instData = await fetchInstOnce();
   } catch (e1) {
     const status = e1 instanceof HttpError ? e1.status : 0;
-    if (status === 401 || status === 403) { result.status = 'setup_needed'; return result; }
+    const grund = hilfeZuFehler(e1);
+    if (grund) { result.status = 'setup_needed'; result.abweisung = grund; return result; }
     if (status === 404) {
       // Schluessel angenommen, Instanz weg: kein zweiter Versuch, sondern die gemeinsame Regel.
       void behandleBrainWeg(baseUrl, apiKey, instanceId, '', grundAusFehler(e1));
@@ -1308,8 +1319,9 @@ async function fetchBrainHealth(): Promise<BrainHealth> {
       result.status = 'empty';
     }
   } else if (memErr) {
-    const status = memErr instanceof HttpError ? memErr.status : 0;
-    result.status = (status === 401 || status === 403) ? 'setup_needed' : 'degraded';
+    const grund = hilfeZuFehler(memErr);
+    result.status = grund ? 'setup_needed' : 'degraded';
+    if (grund) result.abweisung = grund;
   }
 
   // Insights (best-effort — graceful 404/error means endpoint not yet available)
@@ -1379,7 +1391,8 @@ async function runBrainDoctor(): Promise<void> {
       const ms = Date.now() - t0;
       const status = e instanceof HttpError ? e.status : 0;
       instanceStatus = classifyInstanceError(status);
-      const why = status === 401 || status === 403 ? 'auth rejected — key may be expired/revoked'
+      const grund = hilfeZuFehler(e);
+      const why = grund ? hilfeZu(grund, false).satz
         : status === 404 ? 'instance not found for this key — stale or foreign instance id'
           : status === 0 ? `network error: ${(e as Error).message}`
             : `HTTP ${status}`;
@@ -2158,7 +2171,7 @@ async function silentAutoSetup(context: vscode.ExtensionContext): Promise<boolea
   // ── 4. Auto-provision Brain instance (if not returned by auth step) ──────
   if (!instanceId) {
     try {
-      instanceId = (await legeInstanzAn(BASE_URL, apiKey))?.id ?? '';
+      instanceId = (await findeOderLegeInstanzAn(BASE_URL, apiKey))?.id ?? '';
     } catch { /* non-fatal — instance will be provisioned on next call */ }
   }
 
@@ -2267,7 +2280,7 @@ async function tryGitHubSilentAuth(
   }
 }
 
-export async function setupAICommand() {
+export async function setupAICommand(optionen?: { neuAnmelden?: boolean }) {
   const config = vscode.workspace.getConfiguration('cachly');
   const BASE_URL = apiBaseUrl(config);
 
@@ -2278,8 +2291,10 @@ export async function setupAICommand() {
   // weiter, weil jeder Anmeldeschritt an `!apiKey` hing. Jetzt beginnt der Ablauf leer,
   // ueberspringt die stillen Wege (GitHub, Test-Brain) und geht in die Browser-Anmeldung.
   // Der alte Schluessel bleibt in den Einstellungen, bis ein neuer ankommt.
-  let reconnect = false;
-  if (existingKey && existingInstance) {
+  // Aus der Hilfe zu einem abgelehnten Schluessel: der Mensch hat schon "Reconnect"
+  // geklickt, also keine zweite Frage.
+  let reconnect = optionen?.neuAnmelden === true;
+  if (!reconnect && existingKey && existingInstance) {
     const action = await vscode.window.showInformationMessage(
       '🧠 Cachly Brain is already connected to this workspace. Reconnect with a different account?',
       'Reconnect', 'Cancel',
@@ -2706,6 +2721,62 @@ async function ersetzeGespeicherteInstanz(baseUrl: string, apiKey: string, alteI
   void updateStatusBar();
 }
 
+/**
+ * Ein an ein Brain gebundener Schluessel darf keine Brains anlegen oder auflisten
+ * (403 instance_mismatch). Er ist trotzdem in Ordnung: sein Brain steht neben ihm
+ * in ~/.cachly/credentials.json.
+ */
+async function findeOderLegeInstanzAn(baseUrl: string, apiKey: string): Promise<{ id: string; laeuft: boolean } | undefined> {
+  try {
+    return await legeInstanzAn(baseUrl, apiKey);
+  } catch (e) {
+    if (hilfeZuFehler(e) !== 'instance_mismatch') throw e;
+    const id = await liesHeimKennung(apiKey);
+    if (!id || !isValidInstanceId(id)) throw e;
+    return { id, laeuft: false };
+  }
+}
+
+// ── Abgelehnter Schluessel: ein Satz, ein Knopf ──────────────────────────────
+
+const gemeldeteAbweisungen = new Set<string>();
+
+/** Von selbst hoechstens einmal je Grund, Schluessel und Brain; im Ruhemodus nur die Statuszeile. */
+async function meldeAbweisung(grund: SchluesselGrund): Promise<void> {
+  const config = vscode.workspace.getConfiguration('cachly');
+  if (config.get<boolean>('quietMode', false)) return;
+  const merkmal = `${grund}:${schluesselFingerabdruck(config.get<string>('apiKey', ''))}:${await getEffectiveInstanceId()}`;
+  if (gemeldeteAbweisungen.has(merkmal)) return;
+  gemeldeteAbweisungen.add(merkmal);
+  await zeigeAbweisung(grund);
+}
+
+async function zeigeAbweisung(grund: SchluesselGrund): Promise<void> {
+  const config = vscode.workspace.getConfiguration('cachly');
+  const apiKey = config.get<string>('apiKey', '');
+  const aktuelle = await getEffectiveInstanceId();
+  const imHeim = grund === 'instance_mismatch' ? await liesHeimKennung(apiKey) : undefined;
+  const richtige = imHeim && imHeim !== aktuelle && isValidInstanceId(imHeim) ? imHeim : undefined;
+  const hilfe = hilfeZu(grund, Boolean(richtige));
+  const wahl = await vscode.window.showWarningMessage(
+    `🧠 cachly: ${hilfe.satz}${richtige ? ' Fix Brain ID switches this workspace to the Brain of your key.' : ''}`,
+    ...(hilfe.aktion === 'kennung' ? [hilfe.knopf, 'Open settings'] : [hilfe.knopf]),
+  );
+  if (wahl === 'Open settings') {
+    await vscode.commands.executeCommand('workbench.action.openSettings', 'cachly.instanceId');
+  } else if (wahl === hilfe.knopf) {
+    if (richtige) await ersetzeGespeicherteInstanz(apiBaseUrl(config), apiKey, aktuelle, richtige);
+    else await setupAICommand({ neuAnmelden: true });
+  }
+}
+
+/** Knopf in Statuszeile und Panel: die Hilfe zum aktuellen Grund noch einmal zeigen. */
+async function behebeVerbindung(): Promise<void> {
+  const health = await fetchBrainHealth();
+  if (health.abweisung) await zeigeAbweisung(health.abweisung);
+  else await updateStatusBar();
+}
+
 async function finishSetup(token: string, baseUrl: string, reconnect = false) {
   const config = vscode.workspace.getConfiguration('cachly');
 
@@ -2732,7 +2803,7 @@ async function finishSetup(token: string, baseUrl: string, reconnect = false) {
   let instanceId = reconnect ? '' : config.get<string>('instanceId', '');
   let alreadyRunning = false;
   try {
-    const auto = await legeInstanzAn(baseUrl, token);
+    const auto = await findeOderLegeInstanzAn(baseUrl, token);
     if (auto) {
       instanceId = auto.id;
       alreadyRunning = auto.laeuft;
@@ -3747,6 +3818,9 @@ async function handleBrainPanelMessage(msg: { cmd?: string; text?: string } | un
       case 'link':
         await vscode.commands.executeCommand('cachly.linkAccount');
         break;
+      case 'fixConnection':
+        await vscode.commands.executeCommand('cachly.fixConnection');
+        break;
       case 'setAuthor': {
         const current = vscode.workspace.getConfiguration('cachly').get<string>('authorName') ?? '';
         const name = await vscode.window.showInputBox({
@@ -3810,6 +3884,13 @@ export function buildHealthHtml(health: BrainHealth): string {
     </div>`;
 
   const banners: string[] = [];
+  if (health.abweisung) {
+    banners.push(`<div class="banner error">🔐 ${esc(hilfeZu(health.abweisung, false).satz)} <button class="mini" data-cmd="fixConnection">Fix now</button></div>`);
+  }
+  // Ab spuerbarem Mehrwert, und nur wenn der Server nicht schon selbst zum Verknuepfen rat.
+  if (health.testBrain && !health.abweisung && !health.notice && health.lessons >= ADRESSE_SCHWELLE) {
+    banners.push(`<div class="banner info">💾 <strong>Save your Trial Brain (${health.lessons} lessons learned)</strong> A free account keeps them and syncs them across your machines. <button class="mini" data-cmd="link">Save to free account</button></div>`);
+  }
   if (health.status === 'unreachable') {
     banners.push(`<div class="banner error">🧠 <strong>Offline</strong> — cannot reach the Cachly API. Check your API key, instance ID, and network. <button class="mini" data-cmd="doctor">Run Brain Doctor</button></div>`);
   }
