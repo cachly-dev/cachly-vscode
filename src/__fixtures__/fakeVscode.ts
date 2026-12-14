@@ -45,6 +45,10 @@ function frischerZustand() {
   ordnerHoerer: new Set<() => void>(),
   geoeffnet: [] as string[],
   chatTeilnehmer: [] as string[],
+  /** Cursors eigene Schnittstelle (vscode.cursor.mcp); undefined = kein Cursor. */
+  cursorMcp: undefined as
+    | { registerServer: (e: unknown) => void; unregisterServer: (n: string) => void }
+    | undefined,
   /** Offene Textdokumente (workspace.textDocuments), z. B. eine CLAUDE.md; siehe textDokument(). */
   dokumente: [] as unknown[],
   /** Diagnosen je Datei (languages.createDiagnosticCollection), Schluessel: uri.toString(). */
@@ -272,6 +276,10 @@ export const chat = {
     zustand.chatTeilnehmer.push(id);
     return entsorgbar(() => { zustand.chatTeilnehmer = zustand.chatTeilnehmer.filter((i) => i !== id); });
   },
+};
+
+export const cursor = {
+  get mcp() { return zustand.cursorMcp; },
 };
 
 export const env = {

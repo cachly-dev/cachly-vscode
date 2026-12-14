@@ -280,7 +280,7 @@
         "cachly.remoteMcpProvider": {
           "type": "boolean",
           "default": true,
-          "description": "Register the hosted EU MCP server (https://mcp.cachly.dev/mcp) natively with VS Code MCP hosts (Copilot Agent Mode), so no npx process has to start."
+          "description": "Register the hosted EU MCP server (https://mcp.cachly.dev/mcp) directly with VS Code (Copilot Agent Mode) and Cursor, so no npx process has to start."
         }
       }
     },

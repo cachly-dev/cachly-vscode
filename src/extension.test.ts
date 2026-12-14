@@ -64,6 +64,8 @@ const NEUE_INSTANZ = '99999999-aaaa-bbbb-cccc-000000000002';
 let wegGrund: string | undefined;
 /** Wenn gesetzt, antwortet die Attrappe auf POST /instances/<INSTANZ>/learn mit 409 und diesem Text. */
 let lernenAbgelehnt409: string | undefined;
+/** Kulanz nach dem Ablauf: Lesen geht, Schreiben antwortet 402 (api/internal/middleware/kulanz.go). */
+let lernenNurLesen402 = false;
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -82,6 +84,9 @@ beforeAll(async () => {
       } else if (lernenAbgelehnt409 && req.method === 'POST' && req.url === `/api/v1/instances/${INSTANZ}/learn`) {
         res.statusCode = 409;
         res.end(JSON.stringify({ error: lernenAbgelehnt409, code: 'outcome_change_foreign' }));
+      } else if (lernenNurLesen402 && req.method === 'POST' && req.url === `/api/v1/instances/${INSTANZ}/learn`) {
+        res.statusCode = 402;
+        res.end(JSON.stringify({ error: 'The trial ended.', reason: 'trial_expired_read_only', read_only: true }));
       } else if (alleAbgelehntMit && (req.url ?? '').startsWith('/api/v1/instances')) {
         res.statusCode = alleAbgelehntMit;
         res.end(JSON.stringify({ error: 'abgelehnt', ...(abweisungsGrund ? { reason: abweisungsGrund } : {}) }));
@@ -132,6 +137,7 @@ beforeEach(() => {
   abweisungsGrund = undefined;
   wegGrund = undefined;
   lernenAbgelehnt409 = undefined;
+  lernenNurLesen402 = false;
   heim = tmp('heim');
   (globalThis as { __CACHLY_TEST_HOME?: string }).__CACHLY_TEST_HOME = heim;
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
@@ -733,6 +739,56 @@ describe('409 auf /learn: endgueltige Absage der API', () => {
   });
 });
 
+// 14.12.2026: Nach dem Ablauf antwortet die API beim Speichern mit 402. Die
+// Erweiterung las das als "offline, wird automatisch erneut versucht": Es klappt
+// nie, und der Mensch erfaehrt nicht, was zu tun ist.
+describe('Speichern nach Ablauf (402): kein "offline", sondern der Grund und ein Knopf', () => {
+  type Zustandsspeicher = { get(k: string, d?: unknown): unknown; update(k: string, v: unknown): Promise<void> };
+  const lernAufrufe = () => anfragen.filter((a) => a.methode === 'POST' && a.url === `/api/v1/instances/${INSTANZ}/learn`);
+
+  async function aufbau(schluessel: string) {
+    lernenNurLesen402 = true;
+    const { fake, ext } = await lade();
+    fake.zustand.config['cachly.apiKey'] = schluessel;
+    fake.zustand.config['cachly.instanceId'] = INSTANZ;
+    fake.zustand.config['cachly.lessonSaveMode'] = 'auto';
+    const ctx = kontext() as unknown as { globalState: Zustandsspeicher };
+    ext.activate(ctx as never);
+    await vi.advanceTimersByTimeAsync(0);
+    return { fake, ext, ctx };
+  }
+
+  for (const [art, schluessel, knopf] of [['Sofort-Test', TRIAL_KEY, 'Link account'], ['Konto', LIVE_KEY, 'Sign in']] as const) {
+    it(`${art}-Schluessel: Meldung nennt den Ablauf und bietet "${knopf}"`, async () => {
+      const { fake, ext, ctx } = await aufbau(schluessel);
+      fake.zustand.meldungen.length = 0;
+
+      await fake.commands.executeCommand('cachly.saveLesson', 'deploy:x', 'did y');
+      await warteBis(() => fake.zustand.meldungen.some((m) => m.text.includes('Lesson kept')), 'Meldung');
+
+      const m = fake.zustand.meldungen.find((x) => x.text.includes('Lesson kept'))!;
+      expect(m.text).toContain('Reading still works');
+      expect(m.text).not.toMatch(/offline|retry/i);
+      expect(m.knoepfe).toEqual([knopf]);
+      expect((ctx.globalState.get('cachly.offlineLessonQueue') as unknown[]).length).toBe(1);
+      ext.deactivate();
+    });
+  }
+
+  it('die Warteschlange stoppt nach der ersten 402 und verliert nichts', async () => {
+    const { ext, ctx } = await aufbau(LIVE_KEY);
+    const lektion = (n: number) => ({ topic: `t${n}`, outcome: 'success', what_worked: 'w', source: 'vscode-manual', savedAt: n });
+    await ctx.globalState.update('cachly.offlineLessonQueue', [lektion(1), lektion(2), lektion(3)]);
+    anfragen.length = 0;
+
+    await ext.flushOfflineQueue();
+
+    expect(lernAufrufe()).toHaveLength(1);
+    expect((ctx.globalState.get('cachly.offlineLessonQueue') as unknown[]).length).toBe(3);
+    ext.deactivate();
+  });
+});
+
 describe('Brain geloescht (404), Schluessel gilt noch', () => {
   const ERSATZ_INFO = /Your trial Brain was removed because it stayed empty and unused for 14 days\. cachly created a new, empty Brain for you\. Nothing was lost: the old one had no saved lessons\./;
   const lektion = (n: number) => ({ topic: `t${n}`, outcome: 'success', what_worked: 'w', source: 'vscode-manual', savedAt: n });
@@ -1086,6 +1142,58 @@ describe('Auto-Onboarding braucht einen Ordner', () => {
     expect(m[0].reason).toMatch(/^[a-z-]+$/);
     expect(['mcp-json', 'vscode-mcp-json', 'kein-copilot', 'kaputt', 'kein-ordner', 'kein-schluessel', 'unbekannt']).toContain(m[0].reason);
     expect(JSON.stringify(m[0])).not.toContain(root);
+    ext.deactivate();
+  });
+});
+
+// 14.12.2026: In Cursor und Windsurf meldete die Erweiterung "verbunden", und die
+// KI hatte keinen cachly-Befehl: Cursor verwirft die VS-Code-Schnittstelle,
+// Windsurf hat sie nicht, beide lesen .mcp.json nicht.
+describe('KI-Verbindung in Cursor und Windsurf', () => {
+  const angebunden = () => anfragen
+    .filter((a) => a.url === '/api/v1/telemetry/mcp' && a.body)
+    .map((a) => JSON.parse(a.body as string) as { event: string; reason?: string })
+    .filter((m) => m.event === 'vscode_mcp_angebunden');
+
+  it('Cursor: meldet den cachly-Server bei Cursor selbst an', async () => {
+    const { fake, ext } = await lade();
+    fake.zustand.appName = 'Cursor';
+    const angemeldet: unknown[] = [];
+    fake.zustand.cursorMcp = { registerServer: (e) => { angemeldet.push(e); }, unregisterServer: () => {} };
+    fake.zustand.config['cachly.apiUrl'] = attrappeUrl;
+    fake.zustand.config['cachly.apiKey'] = LIVE_KEY;
+    fake.zustand.config['cachly.instanceId'] = INSTANZ;
+    fake.zustand.ordner = [neuesProjekt()];
+
+    ext.activate(kontext());
+
+    expect(angemeldet).toEqual([{
+      name: 'cachly',
+      server: {
+        url: 'https://mcp.cachly.dev/mcp',
+        headers: { Authorization: `Bearer ${LIVE_KEY}`, 'X-Cachly-Instance': INSTANZ },
+      },
+    }]);
+    ext.deactivate();
+  });
+
+  it('Windsurf: traegt den Server in die Datei ein, die Windsurf liest, ohne Schluessel', async () => {
+    const root = neuesProjekt();
+    const { fake, ext } = await lade();
+    fake.zustand.appName = 'Windsurf';
+    fake.zustand.config['cachly.apiUrl'] = attrappeUrl;
+    fake.zustand.ordner = [root];
+    fs.mkdirSync(path.join(heim, '.codeium', 'windsurf'), { recursive: true });
+    const datei = path.join(heim, '.codeium', 'windsurf', 'mcp_config.json');
+
+    ext.activate(kontext());
+    await warteBis(() => fs.existsSync(datei), 'Windsurf-Eintrag');
+    await warteBis(() => angebunden().length > 0, 'Ereignis Anbindung');
+
+    const text = fs.readFileSync(datei, 'utf8');
+    expect(JSON.parse(text).mcpServers.cachly.args).toContain('@cachly-dev/mcp-server@latest');
+    expect(text).not.toContain('cky_');
+    expect(angebunden()[0].reason).toBe('windsurf-geschrieben');
     ext.deactivate();
   });
 });

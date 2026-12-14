@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- **Saving after your access ended is no longer called "offline":** the lesson stays on your computer, the message says that reading still works, and one click links your account or signs you in. Before, it read "queued offline, will retry automatically" and never worked.
+- **Cursor and Windsurf now get the cachly tools:** Cursor ignores the VS Code MCP provider, so the extension registers the hosted server through Cursor's own API (no config file). Windsurf reads only `~/.codeium/windsurf/mcp_config.json`, so the extension adds a `cachly` entry there (no API key in it, other servers and an existing `cachly` entry stay as they are). Restart Windsurf to load it.
 - **A rejected key now says why, with one click to fix it:** the status bar, a notification and the Brain panel distinguish unknown key, removed key, expired key, moved trial Brain and wrong Brain ID. Before, every 401 or 403 read "expired or revoked". "Reconnect" starts the sign-in directly. For a wrong Brain ID, "Fix Brain ID" switches the workspace to the Brain stored next to your key.
 - **Keys bound to one Brain can finish setup:** they used to end in "Sign out & reconnect".
 - **Trial Brain:** from 5 lessons on, the Brain panel shows "Save your Trial Brain (X lessons learned)" with a one-click link to a free account.

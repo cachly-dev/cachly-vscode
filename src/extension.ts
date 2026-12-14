@@ -3,6 +3,7 @@ import * as https from 'https';
 import * as http from 'http';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as os from 'os';
 import { spawn } from 'child_process';
 import {
   normalizeBaseUrl,
@@ -15,6 +16,8 @@ import {
   type BrainStatus,
 } from './lib/config';
 import { bindeCopilotAn, nachholenErledigt, verbindungsSatz, type CopilotAnbindung } from './lib/copilotMcp';
+import { erzeugeCursorAnbindung, type CursorAnbindung } from './lib/cursorMcp';
+import { bindeWindsurfAn, type WindsurfErgebnis } from './lib/windsurfMcp';
 import {
   pruefeSchluesselQuelle, pruefeApiAdresse, starteKeycloakAnmeldung, warteAufKeycloakAnmeldung, uebernimm, brainImKonto,
   erfolgsText, fehlerText, type Post, type Get,
@@ -188,6 +191,7 @@ export async function flushOfflineQueue(): Promise<number> {
         source: lesson.source + '-offline-sync',
       });
       synced++;
+      schreibenGesperrt = false;
     } catch (e) {
       // 409: endgueltige Absage der API (Team-Thema, fremdes Ergebnis). Die Lektion verlaesst die
       // Warteschlange; der Nutzer liest den Text einmal (unten).
@@ -198,6 +202,7 @@ export async function flushOfflineQueue(): Promise<number> {
       if (istAbgelehnt(e)) {
         failed.push(...queue.slice(queue.indexOf(lesson) + 1));
         log('offline queue: key or Brain rejected by server, flush stopped', (e as HttpError).status);
+        if (istNurLesen(e)) schreibenGesperrt = true;
         brainWeg = (e as HttpError).status === 404;
         weggrund = grundAusFehler(e);
         break;
@@ -1507,7 +1512,10 @@ function registerChatParticipant(context: vscode.ExtensionContext): void {
         });
         stream.markdown(`✓ Saved to your Brain: _${prompt}_`);
       } catch (e) {
-        stream.markdown(`✗ Couldn't save: ${istLektionAbgelehnt(e) ? abweisungText(e) : (e as Error).message}`);
+        const warum = istLektionAbgelehnt(e) ? abweisungText(e)
+          : istNurLesen(e) ? 'the access of this key has ended. Reading still works, saving needs a free account or a new sign-in (run "Cachly: Link Account").'
+          : (e as Error).message;
+        stream.markdown(`✗ Couldn't save: ${warum}`);
       }
       return {};
     }
@@ -1653,6 +1661,7 @@ async function saveLessonCommand(prefillTopic?: string, prefillWhatWorked?: stri
     const source = prefillTopic ? 'vscode-ambient' : 'vscode-manual';
     const authorName = config.get<string>('authorName', '');
     let abgelehnt = false;
+    let nurLesen = false;
     let brainWeg = false;
     let weggrund: string | undefined;
     if (apiKey && instanceId) {
@@ -1661,6 +1670,7 @@ async function saveLessonCommand(prefillTopic?: string, prefillWhatWorked?: stri
           topic, outcome, what_worked: whatWorked, source,
           ...(authorName ? { author: authorName } : {}),
         });
+        schreibenGesperrt = false;
         trackVSCodeEvent('vscode_lesson_saved', { apiKey, instanceId, once: true });
         vscode.window.showInformationMessage(`🧠 Lesson saved: "${topic}"`);
         updateStatusBar();
@@ -1673,6 +1683,7 @@ async function saveLessonCommand(prefillTopic?: string, prefillWhatWorked?: stri
         }
         // API unreachable — fall through to offline queue
         abgelehnt = istAbgelehnt(e);
+        nurLesen = istNurLesen(e);
         brainWeg = abgelehnt && (e as HttpError).status === 404;
         weggrund = grundAusFehler(e);
       }
@@ -1683,6 +1694,8 @@ async function saveLessonCommand(prefillTopic?: string, prefillWhatWorked?: stri
     if (brainWeg) {
       // Das Brain ist geloescht, der Schluessel gilt noch. Die Lektion liegt schon in der Warteschlange.
       await behandleBrainWeg(baseUrl, apiKey, instanceId, `Lesson kept on this computer (${queue.length} total). `, weggrund);
+    } else if (nurLesen) {
+      meldeNurLesen(apiKey, queue.length);
     } else if (abgelehnt) {
       // vscode-4: nicht "wird automatisch erneut versucht" sagen, wenn es nie klappen wird.
       void vscode.window.showWarningMessage(
@@ -2201,12 +2214,12 @@ async function silentAutoSetup(context: vscode.ExtensionContext): Promise<boolea
   if (githubLogin) {
     trackVSCodeEvent('vscode_github_linked', { apiKey, instanceId, once: true });
     void vscode.window.showInformationMessage(
-      `🧠 Brain connected via GitHub @${githubLogin} — permanent memory active! ${verbindungsSatz(copilot)}`,
+      `🧠 Brain connected via GitHub @${githubLogin} — permanent memory active! ${anbindungsSatz(copilot)}`,
       'Show Brain', 'Dismiss',
     ).then(a => { if (a === 'Show Brain') showBrainHealthPanel(); });
   } else if (isTrial) {
     void vscode.window.showInformationMessage(
-      `🧠 Test Brain ready on EU servers! ${verbindungsSatz(copilot)} Link your account anytime for dashboard & cross-machine sync.`,
+      `🧠 Test Brain ready on EU servers! ${anbindungsSatz(copilot)} Link your account anytime for dashboard & cross-machine sync.`,
       'Link Account', 'Later',
     ).then(async (choice) => {
       if (choice === 'Link Account') await linkAccountCommand();
@@ -2565,7 +2578,7 @@ async function linkAccountCommand() {
 
   // 4. Erst nachsehen, dann "Lessons kept" sagen.
   const bestaetigt = await brainImKonto(httpGet, BASE_URL, erg.apiKey, erg.instanceId);
-  void vscode.window.showInformationMessage(`🧠 Cachly: ${erfolgsText(erg, bestaetigt)} ${verbindungsSatz(copilot)}`);
+  void vscode.window.showInformationMessage(`🧠 Cachly: ${erfolgsText(erg, bestaetigt)} ${anbindungsSatz(copilot)}`);
   startRefreshLoop();
   void updateStatusBar();
 }
@@ -2913,7 +2926,7 @@ async function finishSetup(token: string, baseUrl: string, reconnect = false) {
 
   if (!instanceStillProvisioning) {
     const action = await vscode.window.showInformationMessage(
-      `🧠 Brain connected! Your AI now has persistent memory. ${verbindungsSatz(copilot)}`,
+      `🧠 Brain connected! Your AI now has persistent memory. ${anbindungsSatz(copilot)}`,
       'Show Brain', 'Dismiss',
     );
     if (action === 'Show Brain') showBrainHealthPanel();
@@ -2991,6 +3004,13 @@ export async function writeWorkspaceFiles(baseUrl: string, apiKey: string, insta
     ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   const gitRoot = activeFile ? await findGitRoot(activeFile) : undefined;
   const targetRoot = gitRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+
+  // Windsurf liest nur seine Datei im Heimordner, dafuer braucht es keinen Projektordner.
+  if (vscode.workspace.isTrusted && programmName(vscode.env.appName) === 'windsurf') {
+    await schluesselInsHeim(apiKey, instanceId);
+    windsurfStand = await bindeWindsurfAn(os.homedir(), baseUrl, instanceId);
+    log('windsurf mcp', windsurfStand);
+  }
   if (!targetRoot) return { weg: 'kein-ordner' };
 
   // Nichts schreiben, solange der Ordner nicht vertraut ist (Workspace Trust).
@@ -3555,9 +3575,26 @@ class HttpError extends Error {
 /**
  * 03.11.2026 (vscode-4): Der Server hat Schluessel oder Brain abgelehnt (401/403/404).
  * Ein neuer Versuch aendert daran nichts; erst ein neuer Schluessel hilft.
+ * 14.12.2026: 402 gehoert dazu. Nach dem Ablauf darf man lesen, aber nicht
+ * speichern (api/internal/middleware/kulanz.go); das ist kein "offline".
  */
 export function istAbgelehnt(e: unknown): boolean {
-  return e instanceof HttpError && (e.status === 401 || e.status === 403 || e.status === 404);
+  return e instanceof HttpError && (e.status === 401 || e.status === 402 || e.status === 403 || e.status === 404);
+}
+
+function istNurLesen(e: unknown): boolean {
+  return e instanceof HttpError && e.status === 402;
+}
+
+/** Die Lektion liegt lokal: sagt, warum, und fuehrt mit einem Klick zurueck. */
+function meldeNurLesen(apiKey: string, wartend: number): void {
+  schreibenGesperrt = true;
+  const testBrain = istSofortTestSchluessel(apiKey);
+  const knopf = testBrain ? 'Link account' : 'Sign in';
+  void vscode.window.showWarningMessage(
+    `🧠 Lesson kept on this computer (${wartend} total). The access of this key has ended. Reading still works, saving needs ${testBrain ? 'a free account' : 'a new sign-in'}.`,
+    knopf,
+  ).then((c) => { if (c === knopf) void (testBrain ? linkAccountCommand() : setupAICommand()); });
 }
 
 // ── HTTP helpers ──
@@ -3725,7 +3762,30 @@ function trackVSCodeEvent(
  * Ohne Ergebnis (Schreiben ausgefallen) heisst es "unbekannt".
  */
 function meldeAnbindung(copilot: CopilotAnbindung | undefined, apiKey: string, instanceId: string): void {
-  trackVSCodeEvent('vscode_mcp_angebunden', { apiKey, instanceId, once: true, reason: copilot?.weg ?? 'unbekannt' });
+  // Cursor und Windsurf haben eigene Wege; "kein-copilot" allein sagte nichts darueber.
+  const weg = cursorAnbindung ? (hatEigenenCursorEintrag() ? 'cursor-eigener' : 'cursor-api')
+    : windsurfStand ? `windsurf-${windsurfStand}` : copilot?.weg ?? 'unbekannt';
+  trackVSCodeEvent('vscode_mcp_angebunden', { apiKey, instanceId, once: true, reason: weg });
+}
+
+/** Der Satz nach dem Einrichten, passend zum Programm. */
+function anbindungsSatz(copilot: CopilotAnbindung | undefined): string {
+  if (cursorAnbindung) return "Cursor's Agent talks to the cachly server directly.";
+  if (windsurfStand === 'geschrieben' || windsurfStand === 'schon-da') return 'Restart Windsurf to load the cachly tools.';
+  if (windsurfStand === 'kaputt') return 'Your Windsurf mcp_config.json could not be read, so it was not changed.';
+  return verbindungsSatz(copilot);
+}
+
+/** Hat der Nutzer in Cursor selbst schon einen cachly-Server eingetragen? */
+function hatEigenenCursorEintrag(): boolean {
+  const ordner = [os.homedir(), ...(vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath)];
+  return ordner.some((o) => {
+    try {
+      return hatCachlyMcpEintrag(fs.readFileSync(path.join(o, '.cursor', 'mcp.json'), 'utf8'));
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** POST without authentication — used for device flow (no API key yet). */
@@ -3895,7 +3955,7 @@ export function buildHealthHtml(health: BrainHealth): string {
     banners.push(`<div class="banner error">🧠 <strong>Offline</strong> — cannot reach the Cachly API. Check your API key, instance ID, and network. <button class="mini" data-cmd="doctor">Run Brain Doctor</button></div>`);
   }
   if (health.pendingLessons > 0) {
-    banners.push(`<div class="banner warn">⏳ <strong>${health.pendingLessons} lesson${health.pendingLessons === 1 ? '' : 's'} saved offline</strong> — not yet counted below. They sync automatically once the Brain is reachable.</div>`);
+    banners.push(`<div class="banner warn">⏳ <strong>${health.pendingLessons} lesson${health.pendingLessons === 1 ? '' : 's'} saved offline</strong> — not yet counted below. ${schreibenGesperrt ? 'Reading still works, saving needs a free account or a new sign-in.' : 'They sync automatically once the Brain is reachable.'}</div>`);
   }
   // Der Satz vom Server steht VOR der Kulanz-Meldung: Er betrifft im Zweifel
   // den Zugang zum eigenen Gedaechtnis, die Kulanz nur ein Kontingent.
@@ -4234,7 +4294,7 @@ async function checkMcpSetupAndNudge(context: vscode.ExtensionContext): Promise<
       meldeAnbindung(copilot, apiKey, instanceId2);
       await context.globalState.update('mcpNudgeShown', true);
       void vscode.window.showInformationMessage(
-        `🧠 cachly: MCP wired to your AI editor! ${verbindungsSatz(copilot)}`,
+        `🧠 cachly: MCP wired to your AI editor! ${anbindungsSatz(copilot)}`,
         'Show Brain',
       ).then(a => { if (a === 'Show Brain') showBrainHealthPanel(); });
       return;
@@ -4665,6 +4725,11 @@ export function deactivate() {
 // ── Wave 1 + Wave 2 + Wave 3: Activity Bar Sidebar, Native MCP Provider & Offline Rule Scanner ──
 
 let nativeMcpHandle: RegisteredMcpProvider | undefined;
+/** Nur in Cursor gesetzt (lib/cursorMcp.ts). */
+let cursorAnbindung: CursorAnbindung | undefined;
+let windsurfStand: WindsurfErgebnis | undefined;
+/** Zuletzt hat die API das Speichern mit 402 abgelehnt (Zugang abgelaufen). */
+let schreibenGesperrt = false;
 let ruleAuditCollection: vscode.DiagnosticCollection | undefined;
 let sidebarRefreshListeners: Array<() => void> = [];
 const ruleFindingsByUri = new Map<string, RuleAuditFinding[]>();
@@ -4767,15 +4832,28 @@ function initSidebarAndNativeMcp(context: vscode.ExtensionContext): void {
 
   // Native VS Code MCP Server Definition Provider (VS Code 1.99+ Copilot Agent Mode)
   const cfg = vscode.workspace.getConfiguration('cachly');
+  cursorAnbindung = undefined;
+  windsurfStand = undefined;
   if (cfg.get<boolean>('remoteMcpProvider', true)) {
-    nativeMcpHandle = registerNativeMcpProvider(vscode, () => {
+    const serverSpec = () => {
       const c = vscode.workspace.getConfiguration('cachly');
       const id = c.get<string>('instanceId', '').trim() || lastResolvedInstanceId;
       return buildRemoteMcpSpec(c.get<string>('apiKey', ''), id, extensionVersion);
-    });
-    if (nativeMcpHandle.registered) {
-      log('Native VS Code MCP Server Definition Provider registered (https://mcp.cachly.dev/mcp)');
-      context.subscriptions.push(nativeMcpHandle);
+    };
+    // Cursor verwirft vscode.lm.registerMcpServerDefinitionProvider mit einer
+    // Warnung und hat dafuer eine eigene Schnittstelle (lib/cursorMcp.ts).
+    const cursor = erzeugeCursorAnbindung(vscode, serverSpec, hatEigenenCursorEintrag);
+    if (cursor.verfuegbar) {
+      cursorAnbindung = cursor;
+      cursor.refresh();
+      context.subscriptions.push(cursor);
+      log('Cursor MCP', cursor.zustand());
+    } else {
+      nativeMcpHandle = registerNativeMcpProvider(vscode, serverSpec);
+      if (nativeMcpHandle.registered) {
+        log('Native VS Code MCP Server Definition Provider registered (https://mcp.cachly.dev/mcp)');
+        context.subscriptions.push(nativeMcpHandle);
+      }
     }
   }
 
@@ -4783,6 +4861,7 @@ function initSidebarAndNativeMcp(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('cachly')) {
         nativeMcpHandle?.refresh();
+        cursorAnbindung?.refresh();
         refreshSidebars();
       }
     }),
@@ -4960,6 +5039,8 @@ async function saveSelectionAsLessonCommand(): Promise<void> {
     const queue = extensionContext.globalState.get<OfflineLesson[]>(OFFLINE_QUEUE_KEY, []);
     if (istAbgelehnt(err) && (err as HttpError).status === 404) {
       await behandleBrainWeg(base, apiKey, instanceId, `Lesson kept on this computer (${queue.length} total). `, grundAusFehler(err));
+    } else if (istNurLesen(err)) {
+      meldeNurLesen(apiKey, queue.length);
     } else if (istAbgelehnt(err)) {
       void vscode.window.showWarningMessage(`🧠 Server rejected save (${(err as Error).message}). Lesson kept offline (${queue.length} queued).`);
     } else {

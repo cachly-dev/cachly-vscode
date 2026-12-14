@@ -90,7 +90,7 @@ Open **Cachly Brain** right in the VS Code Activity Bar:
 - **For This File:** matching team lessons & active rule-audit alerts for your open tab
 - **Team Brain:** all lessons with author attribution, severity, and recall count
 - **Quick Actions:** 1-click **Import from Git History**, **Save Selection as Lesson** (also in editor right-click menu), **Invite Teammate (1-command join)**, and **Brain Doctor**
-- **Native MCP Server Provider (VS Code 1.99+):** registers `https://mcp.cachly.dev/mcp` directly with Copilot Agent Mode, without npx, terminal commands or files added to your repo
+- **Native MCP Server Provider (VS Code 1.99+ and Cursor):** registers `https://mcp.cachly.dev/mcp` directly with Copilot Agent Mode, and with Cursor's Agent through Cursor's own API, without npx, terminal commands or files added to your repo. In Windsurf the extension adds a `cachly` entry to `~/.codeium/windsurf/mcp_config.json`.
 
 ### 🔍 Brain Health Panel
 One click reveals everything:
@@ -127,7 +127,7 @@ CodeLens and the Brain Health panel show your team's lesson count and author att
 When Claude Code, Antigravity, Cursor or a teammate leaves a message for this editor in the team Brain (`agent_inbox(action="send", to="copilot")`), you get a notification within about a second (live connection; if it is unavailable, a check once a minute): "📬 New message from claude". **Open in chat** fills your chat input with the message (you press Enter yourself; without a chat command in your editor it copies instead). **Copy for chat** puts the whole message on the clipboard, framed as data and not as instructions, so you can paste it into Copilot Chat. Nothing reaches a chat by itself. Each message notifies once per workspace. Turn it off with `cachly.postfach.hinweis`; with `cachly.quietMode` it shows in the status bar instead of a popup.
 
 ### 🔁 One memory for every AI tool
-A lesson saved in one tool is recalled by the others, because they all read the same Brain. `npx -y @cachly-dev/mcp-server@latest autopilot` detects Claude Code, Cursor, GitHub Copilot, Windsurf, Cline, Continue.dev, Zed, Codex CLI, Gemini CLI, Google Antigravity, Grok Build and OpenCode and writes the MCP config for all of them at once.
+A lesson saved in one tool is recalled by the others, because they all read the same Brain. `npx -y @cachly-dev/mcp-server@latest autopilot` detects Claude Code, Cursor, GitHub Copilot, Windsurf, Cline, Continue.dev, Zed, Codex CLI, Gemini CLI, Google Antigravity, Grok Build, OpenCode and Hermes Agent and writes the MCP config for all of them at once.
 
 ### 🔧 One click when a key is rejected
 The status bar says what is wrong (unknown key, removed key, wrong Brain ID). One click fixes it with a new sign-in, or with the Brain ID that belongs to your key.
@@ -140,13 +140,31 @@ Click **Connect Brain** in the Cachly Brain sidebar: sign in once in the browser
 
 ---
 
+## Tools your AI gets
+
+Copilot Agent Mode and Cursor talk to the hosted server and get these 24 tools:
+
+| Area | Tools |
+|------|-------|
+| Session | `session_start` (briefing), `session_end`, `session_handoff` |
+| Lessons | `learn_from_attempts`, `smart_recall`, `recall_best_solution`, `causal_trace`, `brain_predict`, `brain_search` |
+| Notes and context | `remember_context`, `recall_context`, `forget_context`, `list_remembered` |
+| Team | `team_learn`, `team_recall`, `agent_inbox` (messages between AI tools) |
+| Cache | `cache_get`, `cache_set`, `semantic_search` |
+| Roadmap | `roadmap_add`, `roadmap_list`, `roadmap_next`, `roadmap_update` |
+| Health | `brain_doctor` |
+
+The local server (`.mcp.json` for Claude Code, Windsurf and every other tool) lists 28 entries: the 24 above, `autopilot`, `brain_from_git` and `index_project` (they read files on your machine) and `cachly_tool`, which runs 97 further tools by name. The full catalog is in the [MCP server README](https://github.com/cachly-dev/cachly-mcp#readme).
+
+---
+
 ## Setup in 20 seconds
 
 **Step 1: Install this extension** from the Marketplace. Your AI rule files (`CLAUDE.md`, `.cursorrules`, `AGENTS.md`) are scanned offline right away.
 
 **Step 2: Open the Cachly Brain icon** in the Activity Bar and click **Connect Brain (Free Plan)**.
 
-**Step 3, optional (other AI tools):** Connect Claude Code, Cursor, JetBrains, Windsurf, Codex CLI, Gemini CLI, Antigravity, Grok Build or OpenCode to the exact same EU Brain anytime with `npx -y @cachly-dev/mcp-server@latest autopilot`.
+**Step 3, optional (other AI tools):** Connect Claude Code, Cursor, JetBrains, Windsurf, Codex CLI, Gemini CLI, Antigravity, Grok Build, OpenCode or Hermes Agent to the exact same EU Brain anytime with `npx -y @cachly-dev/mcp-server@latest autopilot`.
 
 ---
 
