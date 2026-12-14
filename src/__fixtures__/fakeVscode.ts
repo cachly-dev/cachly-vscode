@@ -21,13 +21,18 @@ export interface Statuseintrag {
   entsorgt: boolean;
 }
 
+// Die Adresse der API, solange kein Test eine eigene gesetzt hat: auf dem eigenen
+// Rechner, dort hoert niemand. Ohne sie nahm die Erweiterung aus dem vorigen Test,
+// die nach zuruecksetzen() noch arbeitete, die Produktion (14.12.2026).
+const OHNE_GEGENSTELLE = 'http://127.0.0.1:9';
+
 function frischerZustand() {
   return {
   isTrusted: true,
   appName: 'Visual Studio Code',
   ordner: [] as string[],
   aktiveDatei: undefined as string | undefined,
-  config: {} as Record<string, unknown>,
+  config: { 'cachly.apiUrl': OHNE_GEGENSTELLE } as Record<string, unknown>,
   /** Einstellungen je Ordner (Stufe workspaceFolder), Schluessel: Ordnerpfad, dann `abschnitt.name`. */
   ordnerConfig: {} as Record<string, Record<string, unknown>>,
   meldungen: [] as Meldung[],

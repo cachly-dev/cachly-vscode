@@ -2,6 +2,8 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
+    // Kein Test darf ins Netz: nur localhost, 127.0.0.1 und [::1] (14.12.2026).
+    setupFiles: ['./src/__fixtures__/netzsperre.setup.ts'],
     // Jede Einrichtung in den Tests (writeWorkspaceFiles) wuerde sonst einen echten
     // Start-Import starten (lib/startwissen.ts). Der fragt die Test-Gegenstelle bis zu
     // 90 s lang ab und schreibt Anfragen in die Protokolle spaeterer Tests (23.10.2026).

@@ -182,6 +182,19 @@ async function warteBis(bedingung: () => boolean, was: string, ms = 8000): Promi
 const homeDatei = (...t: string[]) => path.join(heim, ...t);
 const credentials = () => JSON.parse(fs.readFileSync(homeDatei('.cachly', 'credentials.json'), 'utf8')) as { apiKey: string; instanceId?: string };
 
+// ── 0. Die Attrappe selbst ──────────────────────────────────────────────────
+
+// 14.12.2026: Die Erweiterung aus dem vorigen Test arbeitet noch, waehrend lade()
+// die Attrappe leert und neu laedt. Ohne cachly.apiUrl nahm sie dann die
+// Produktion (20 Absagen in 5 Minuten, Anschluss gesperrt).
+describe('Attrappe: auch zwischen zwei Tests nie zur Produktion', () => {
+  it('direkt nach dem Zuruecksetzen zeigt cachly.apiUrl auf den eigenen Rechner', async () => {
+    const { fake } = await lade();
+    fake.zuruecksetzen();
+    expect(fake.workspace.getConfiguration('cachly').get('apiUrl')).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+  });
+});
+
 // ── 1. Workspace Trust ──────────────────────────────────────────────────────
 
 describe('package.json deklariert Workspace Trust', () => {
@@ -405,7 +418,8 @@ describe('Schreibwege der Erweiterung (writeWorkspaceFiles)', () => {
     expect(fs.readFileSync(skript, 'utf8')).not.toContain(LIVE_KEY);
 
     const env: Record<string, string> = {};
-    for (const k of ['PATH', 'PATHEXT', 'SystemRoot', 'ComSpec', 'WINDIR', 'TEMP', 'TMP']) {
+    // NODE_OPTIONS und CACHLY_NETZSPERRE_LOG: die Netzsperre gilt auch im Hook-Prozess.
+    for (const k of ['PATH', 'PATHEXT', 'SystemRoot', 'ComSpec', 'WINDIR', 'TEMP', 'TMP', 'NODE_OPTIONS', 'CACHLY_NETZSPERRE_LOG']) {
       if (process.env[k]) env[k] = process.env[k] as string;
     }
     Object.assign(env, { HOME: heim, USERPROFILE: heim, CLAUDE_PROJECT_DIR: root, CACHLY_API_URL: attrappeUrl });
