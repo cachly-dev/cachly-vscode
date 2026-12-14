@@ -1188,12 +1188,16 @@ describe('KI-Verbindung in Cursor und Windsurf', () => {
 
     ext.activate(kontext());
     await warteBis(() => fs.existsSync(datei), 'Windsurf-Eintrag');
-    await warteBis(() => angebunden().length > 0, 'Ereignis Anbindung');
+    // Ein Test davor kann nachmelden, nachdem `anfragen` geleert wurde (CI 14.12.: "mcp-json"
+    // statt "windsurf-..."). Darum die eigene Meldung suchen, nicht die erste nehmen. Meldet
+    // Windsurf selbst etwas anderes, kommt wegen `once` nie eine "windsurf-"-Meldung.
+    const eigene = () => angebunden().find((m) => m.reason?.startsWith('windsurf-'));
+    await warteBis(() => eigene() !== undefined, 'Ereignis Anbindung');
 
     const text = fs.readFileSync(datei, 'utf8');
     expect(JSON.parse(text).mcpServers.cachly.args).toContain('@cachly-dev/mcp-server@latest');
     expect(text).not.toContain('cky_');
-    expect(angebunden()[0].reason).toBe('windsurf-geschrieben');
+    expect(eigene()?.reason).toBe('windsurf-geschrieben');
     ext.deactivate();
   });
 });
