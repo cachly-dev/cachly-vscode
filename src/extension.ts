@@ -22,6 +22,7 @@ import {
   pruefeSchluesselQuelle, pruefeApiAdresse, starteKeycloakAnmeldung, warteAufKeycloakAnmeldung, uebernimm, brainImKonto,
   erfolgsText, fehlerText, type Post, type Get,
 } from './lib/uebernahme';
+import { ADRESSE_SCHWELLE, adresseCtaFaellig } from './lib/adresse';
 import { HOOK_BUENDEL } from './lib/ambient';
 import { anonKopf } from './lib/anonKopf';
 import { fuegeInMcpJsonEin, hatCachlyMcpEintrag } from './lib/mcpJson';
@@ -776,19 +777,19 @@ function starteAutoSetup(context: vscode.ExtensionContext): void {
     if (!hatVertrautenOrdner()) { autoSetupAngestossen = false; return; }
     void silentAutoSetup(context).then((provisioned) => {
       if (!provisioned) {
-        // Both GitHub auth and instant-trial failed (fully offline / API down).
-        // Show the manual wizard as a last resort — but only once.
-        const onboardingShown = context.globalState.get<boolean>('onboardingShown', false);
-        if (!onboardingShown) {
-          void context.globalState.update('onboardingShown', true);
-          void vscode.window.showInformationMessage(
-            '🧠 Your AI forgets everything between sessions. Cachly gives it permanent memory — free, 60-second setup.',
-            'Set up now',
-            'Later',
-          ).then((action) => {
-            if (action === 'Set up now') void vscode.commands.executeCommand('cachly.setup');
-          });
-        }
+        // Automatische Einrichtung ist fehlgeschlagen (Anmeldung nötig, 403 oder offline).
+        // Kein Merker "schon gezeigt" mehr: der Merker wurde frueher VOR dem Hinweis gesetzt
+        // und sperrte Nutzer, die den Hinweis weggeklickt hatten, fuer immer aus.
+        // Ein Klick auf "Set up now" oeffnet die Einrichtung; sonst bleibt die Statusleiste
+        // als dauerhafter Hinweis ("Connect your Brain") stehen.
+        updateStatusBar();
+        void vscode.window.showInformationMessage(
+          '🧠 Your AI forgets everything between sessions. Cachly gives it permanent memory. Free, 60-second setup.',
+          'Set up now',
+          'Later',
+        ).then((action) => {
+          if (action === 'Set up now') void vscode.commands.executeCommand('cachly.setup');
+        });
       }
     });
   }, 2000);
@@ -1022,7 +1023,7 @@ async function pruefePostfach(): Promise<void> {
   }
 }
 
-// ── Der stille Nutzer: nach 100 Lektionen einmal nach einer Adresse fragen ───
+// ── Der stille Nutzer: ab der ersten Lektion einen Knopf zum Verknuepfen zeigen ──
 //
 // ─── DER FALL, DEN DAS HIER SCHLIESST ────────────────────────────────────────
 //
@@ -1047,52 +1048,28 @@ async function pruefePostfach(): Promise<void> {
 //
 // ─── WANN ER SCHWEIGT ────────────────────────────────────────────────────────
 //
-// Bei einem verknuepften Konto (cky_live_), bei weniger als 100 Lektionen, im
-// Notbetrieb (dann ist die API nicht erreichbar und Verknuepfen wuerde ohnehin
-// scheitern), und nach einem "Nicht mehr fragen". Ein "Spaeter" verstummt fuer
-// 14 Tage. Ein Hinweis, der sich wiederholt, wird weggeklickt statt gelesen.
-const ADRESSE_GEFRAGT_KEY = 'cachly.addressPromptState';
-// 04.12.2026: von 100 auf 5 Lektionen gesenkt. Gemessen: 37 neue Sofort-Tests
-// in 7 Tagen, 0 Uebernahmen — kaum ein neuer Nutzer erreicht in Woche 1 100 Lektionen.
-const ADRESSE_SCHWELLE = 5;
-const ADRESSE_ERNEUT_NACH_MS = 14 * 24 * 60 * 60 * 1000;
+// Bei einem verknuepften Konto (cky_live_) und im Notbetrieb (dann ist die API
+// nicht erreichbar und Verknuepfen wuerde ohnehin scheitern) gibt es keinen Knopf.
+//
+// 16.12.2026: Kein Fenster mehr mit "Spaeter"-Pause von 14 Tagen. Der Knopf steht
+// dauerhaft in der Statusleiste (adresseCtaFaellig, lib/adresse.ts), bis das Konto
+// verknuepft ist. Er stoert nicht, und wer ihn sieht, kann jederzeit klicken.
+// Die Schwelle ist ADRESSE_SCHWELLE in lib/adresse.ts (1 Lektion).
 
-type AdressStand = { zuletzt: number; nie?: boolean };
+/** Einmal je Brain: wann der Knopf zum ersten Mal sichtbar war (Trichter-Ereignis). */
+const ADRESSE_CTA_MARKE = 'cachly.addressCtaShown';
 
-async function frageNachAdresse(lessons: number, imNotbetrieb: boolean): Promise<void> {
-  if (imNotbetrieb || lessons < ADRESSE_SCHWELLE) return;
+async function merkeAdresseCta(lessons: number): Promise<void> {
   if (!extensionContext) return;
-
+  if (extensionContext.globalState.get<boolean>(ADRESSE_CTA_MARKE, false)) return;
+  await extensionContext.globalState.update(ADRESSE_CTA_MARKE, true);
   const config = vscode.workspace.getConfiguration('cachly');
-  const apiKey = config.get<string>('apiKey', '');
-  // Nur Sofort-Test-Schluessel haben kein Konto dahinter. cky_live_ ist
-  // verknuepft, cky_test_ gehoert uns selbst.
-  if (!apiKey.startsWith('cky_trial_')) return;
-
-  const stand = extensionContext.globalState.get<AdressStand>(ADRESSE_GEFRAGT_KEY);
-  if (stand?.nie) return;
-  if (stand && Date.now() - stand.zuletzt < ADRESSE_ERNEUT_NACH_MS) return;
-
-  // Zuerst merken, dann fragen. Andersherum wuerde ein Absturz zwischen Frage
-  // und Merken den Hinweis bei jedem Aktualisieren erneut zeigen.
-  await extensionContext.globalState.update(ADRESSE_GEFRAGT_KEY, { zuletzt: Date.now() } as AdressStand);
   trackVSCodeEvent('vscode_address_prompt_shown', {
-    apiKey,
+    apiKey: config.get<string>('apiKey', ''),
     instanceId: config.get<string>('instanceId', ''),
     once: true,
   });
-
-  const antwort = await vscode.window.showInformationMessage(
-    `🧠 Your Brain holds ${lessons} lessons on an anonymous test setup — with no account attached yet. ` +
-    `Link a free cachly account (about 20 seconds) to open the dashboard, sync across machines, and keep everything you saved.`,
-    'Link account', 'Later', "Don't ask again",
-  );
-
-  if (antwort === 'Link account') {
-    await linkAccountCommand();
-  } else if (antwort === "Don't ask again") {
-    await extensionContext.globalState.update(ADRESSE_GEFRAGT_KEY, { zuletzt: Date.now(), nie: true } as AdressStand);
-  }
+  log(`link-account CTA shown (lessons: ${lessons})`);
 }
 
 async function updateStatusBar() {
@@ -1141,10 +1118,6 @@ async function updateStatusBar() {
       void extensionContext?.globalState.update(LAST_GOOD_HEALTH_KEY, next);
     }
     lastHealth = health;
-
-    // Fragt hoechstens einmal alle 14 Tage und nur bei einem Sofort-Test ohne
-    // Konto. void: die Statuszeile darf nicht auf eine Nutzerantwort warten.
-    void frageNachAdresse(health.lessons, showingSnapshot);
 
     if (health.status === 'setup_needed') {
       const grund = health.abweisung ?? 'rejected';
@@ -1217,6 +1190,13 @@ async function updateStatusBar() {
       statusBarItem.backgroundColor = health.status === 'degraded'
         ? new vscode.ThemeColor('statusBarItem.warningBackground')
         : undefined;
+    }
+    // Dauerhafter Hinweis "Link account" (Sofort-Test ohne Konto, mindestens 1 Lektion).
+    // Ein Klick oeffnet das Brain-Panel, dort steht der Verknuepfen-Knopf. Der Hinweis
+    // verschwindet erst mit dem verknuepften Konto.
+    if (health.status !== 'unreachable' && adresseCtaFaellig({ lessons: health.lessons, imNotbetrieb: showingSnapshot, apiKey: cfg0.get<string>('apiKey', '') })) {
+      statusBarItem.text += ' · 🔗 Link account';
+      void merkeAdresseCta(health.lessons);
     }
     statusBarItem.show();
 
@@ -2514,6 +2494,23 @@ export async function setupAICommand(optionen?: { neuAnmelden?: boolean }) {
 // Keycloak, dann EIN Aufruf mit Anmeldung UND Test-Schluessel. Der Server
 // widerruft jeden Test-Schluessel und gibt einen neuen zurueck, der hier und
 // in den Projekt-Configs den alten ersetzt.
+/**
+ * Nimmt cachly.apiKey aus den Ordner-Einstellungen (Arbeitsbereich und Ordner) heraus.
+ * Die Benutzer-Einstellung bleibt unberuehrt. Gibt false zurueck, wenn die Ebene nicht
+ * zu leeren war (z. B. kein Ordner offen).
+ */
+async function entferneOrdnerSchluessel(): Promise<boolean> {
+  const ordner = vscode.workspace.workspaceFolders?.[0]?.uri;
+  const bereich = vscode.workspace.getConfiguration('cachly', ordner);
+  try {
+    await bereich.update('apiKey', undefined, vscode.ConfigurationTarget.Workspace);
+    if (ordner) await bereich.update('apiKey', undefined, vscode.ConfigurationTarget.WorkspaceFolder);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function linkAccountCommand() {
   const config = vscode.workspace.getConfiguration('cachly');
   // Adresse und Schluessel nur aus den Benutzer-Einstellungen — ein fremder
@@ -2538,11 +2535,25 @@ async function linkAccountCommand() {
     return;
   }
   if (quelle.art === 'arbeitsbereich') {
-    void vscode.window.showWarningMessage(
-      'Cachly: this folder sets its own cachly.apiKey in .vscode/settings.json. For your safety, Link Account only moves '
-      + 'a test Brain whose key is in your user settings. Remove cachly.apiKey from the folder settings and try again.',
+    // Kein harter Abbruch mehr: der Nutzer entscheidet per Knopf, ob der Ordner-Schluessel
+    // weg soll. Danach gilt der Schluessel aus den Benutzer-Einstellungen, und die
+    // Pruefung oben laeuft ein zweites Mal. Die Sicherheitsregel bleibt: Ohne Klick
+    // passiert nichts, und ein fremder Ordner-Schluessel wird nie uebernommen.
+    const wahl = await vscode.window.showWarningMessage(
+      'Cachly: this folder sets its own cachly.apiKey in .vscode/settings.json. Link Account only moves a test Brain '
+      + 'whose key is in your user settings. Remove the key from this folder\'s settings? This folder then uses your user key.',
+      { modal: true },
+      'Remove folder key',
     );
-    return;
+    if (wahl !== 'Remove folder key') return;
+    const entfernt = await entferneOrdnerSchluessel();
+    if (!entfernt) {
+      void vscode.window.showWarningMessage('Cachly: could not change the folder settings. Nothing was changed. Remove cachly.apiKey from .vscode/settings.json by hand.');
+      return;
+    }
+    const nochmal = pruefeSchluesselQuelle(vscode.workspace.getConfiguration('cachly').inspect<string>('apiKey'));
+    if (nochmal.art === 'arbeitsbereich') return; // nie zwei Mal fragen: die Ebene war nicht zu leeren
+    return linkAccountCommand();
   }
   const testSchluessel = quelle.schluessel;
 
@@ -2943,6 +2954,8 @@ async function finishSetup(token: string, baseUrl: string, reconnect = false) {
   lastResolvedInstanceId = instanceId;
 
   trackVSCodeEvent('vscode_setup_completed', { instanceId, once: true });
+  // Der Merker kommt erst jetzt: die Einrichtung ist wirklich abgeschlossen.
+  if (extensionContext) void extensionContext.globalState.update('onboardingShown', true);
 
   if (!instanceStillProvisioning) {
     const action = await vscode.window.showInformationMessage(
@@ -3762,6 +3775,9 @@ function trackVSCodeEvent(
   const config = vscode.workspace.getConfiguration('cachly');
   const baseUrl = apiBaseUrl(config);
   const effectiveKey = apiKey || config.get<string>('apiKey', '');
+  // Scheitert das Senden (Netz weg), gibt der Merker das Ereignis wieder frei, damit
+  // der naechste Aufruf es nachholt. Frueher blieb es fuer die ganze Sitzung verloren.
+  // Hinweis: apiPostAnon wirft nur bei Netzfehlern, nicht bei 4xx/5xx-Antworten.
   void apiPostAnon(`${baseUrl}/api/v1/telemetry/mcp`, {
     event,
     version: extensionVersion,
@@ -3773,7 +3789,10 @@ function trackVSCodeEvent(
     instance_id: instanceId,
     // Nur ein Stichwort wie "vscode-mcp-json", nie Pfade oder Namen (API: sauberGrund, 32 Zeichen).
     ...(reason ? { reason } : {}),
-  }, effectiveKey).catch(() => { /* silently ignore — telemetry must never break UX */ });
+  }, effectiveKey).catch(() => {
+    // Telemetrie darf die UX nie brechen. Nur der Merker wird zurueckgenommen.
+    if (once) _trackedThisSession.delete(event);
+  });
 }
 
 /**

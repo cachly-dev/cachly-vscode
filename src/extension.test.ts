@@ -66,6 +66,8 @@ let wegGrund: string | undefined;
 let lernenAbgelehnt409: string | undefined;
 /** Kulanz nach dem Ablauf: Lesen geht, Schreiben antwortet 402 (api/internal/middleware/kulanz.go). */
 let lernenNurLesen402 = false;
+/** 16.12.2026: Antwort auf POST /auth/instant-trial mit 403 sign_in_required (Standard seit PR #964). */
+let instantTrialAbgelehnt = false;
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -76,7 +78,10 @@ beforeAll(async () => {
     req.on('end', () => {
       eintrag.body = Buffer.concat(teile).toString('utf8');
       res.setHeader('Content-Type', 'application/json');
-      if (req.method === 'POST' && req.url === '/auth/instant-trial') {
+      if (instantTrialAbgelehnt && req.method === 'POST' && req.url === '/auth/instant-trial') {
+        res.statusCode = 403;
+        res.end(JSON.stringify({ error: 'sign in required', reason: 'sign_in_required' }));
+      } else if (req.method === 'POST' && req.url === '/auth/instant-trial') {
         res.end(JSON.stringify({
           api_key: TRIAL_KEY, instance_id: trialOhneInstanz ? undefined : TRIAL_INSTANZ, trial: true,
           trial_ends_at: new Date(Date.now() + 14 * 864e5).toISOString(),
@@ -138,6 +143,7 @@ beforeEach(() => {
   wegGrund = undefined;
   lernenAbgelehnt409 = undefined;
   lernenNurLesen402 = false;
+  instantTrialAbgelehnt = false;
   heim = tmp('heim');
   (globalThis as { __CACHLY_TEST_HOME?: string }).__CACHLY_TEST_HOME = heim;
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
@@ -1318,17 +1324,17 @@ describe('q12: "Save your Trial Brain" im Brain-Panel', () => {
     teamAuthors: [], crystal: null, pendingLessons: 0, goodwillMessage: null, notice: null, insights: null, ...mehr,
   }) as never;
 
-  it('Test-Brain ab 5 Lektionen: Banner mit Zahl und 1-Klick-Link', async () => {
+  it('Test-Brain ab 1 Lektion: Banner mit Zahl und 1-Klick-Link', async () => {
     const { ext } = await lade();
     const html = ext.buildHealthHtml(gesund({ testBrain: true }));
     expect(html).toContain('Save your Trial Brain (7 lessons learned)');
     expect(html).toMatch(/data-cmd="link"[^>]*>Save to free account</);
   });
 
-  it('nicht bei verknuepftem Konto, nicht bei weniger als 5 Lektionen, nicht doppelt neben dem Server-Satz', async () => {
+  it('nicht bei verknuepftem Konto, nicht ohne Lektion, nicht doppelt neben dem Server-Satz', async () => {
     const { ext } = await lade();
     expect(ext.buildHealthHtml(gesund({ testBrain: false }))).not.toContain('Save your Trial Brain');
-    expect(ext.buildHealthHtml(gesund({ testBrain: true, lessons: 4 }))).not.toContain('Save your Trial Brain');
+    expect(ext.buildHealthHtml(gesund({ testBrain: true, lessons: 0 }))).not.toContain('Save your Trial Brain');
     expect(ext.buildHealthHtml(gesund({ testBrain: true, notice: 'Link your account.' }))).not.toContain('Save your Trial Brain');
   });
 
@@ -1337,6 +1343,69 @@ describe('q12: "Save your Trial Brain" im Brain-Panel', () => {
     const html = ext.buildHealthHtml(gesund({ status: 'setup_needed', abweisung: 'instance_mismatch' }));
     expect(html).toContain('different Brain');
     expect(html).toContain('data-cmd="fixConnection"');
+  });
+});
+
+// 16.12.2026: Der Merker "Hinweis schon gezeigt" wurde VOR dem Hinweis gesetzt. Wer ihn
+// wegklickte oder die Anmeldung scheiterte (403 sign_in_required), bekam nie wieder einen
+// Weg zur Einrichtung. Jetzt bleibt der Merker leer, bis die Einrichtung klappt.
+describe('16.12.2026: fehlgeschlagene Auto-Einrichtung sperrt nichts aus', () => {
+  const einrichtungsHinweise = (fake: { zustand: { meldungen: Array<{ text: string }> } }) =>
+    fake.zustand.meldungen.filter((m) => m.text.includes('forgets everything'));
+  const trialAufrufe = () => anfragen.filter((a) => a.methode === 'POST' && a.url === '/auth/instant-trial');
+
+  it('403 beim Sofort-Test: der Hinweis kommt bei jeder Aktivierung, der Merker bleibt leer', async () => {
+    const root = neuesProjekt();
+    const ktx = kontext() as unknown as { globalState: { get: (k: string) => unknown } };
+    instantTrialAbgelehnt = true;
+
+    const erster = await lade();
+    erster.fake.zustand.ordner = [root];
+    erster.ext.activate(ktx as never);
+    await warteBis(() => einrichtungsHinweise(erster.fake).length > 0, 'Einrichtungs-Hinweis beim ersten Start');
+    expect(trialAufrufe().length).toBeGreaterThan(0);
+    expect(ktx.globalState.get('onboardingShown')).toBeUndefined();
+    await warteBis(
+      () => erster.fake.zustand.statusEintraege.some((e) => e.text.includes('Connect your Brain') && e.command === 'cachly.setup'),
+      'Statusleiste zeigt "Connect your Brain"',
+    );
+    erster.ext.deactivate();
+
+    const zweiter = await lade();
+    zweiter.fake.zustand.ordner = [root];
+    zweiter.ext.activate(ktx as never);
+    await warteBis(() => einrichtungsHinweise(zweiter.fake).length > 0, 'Einrichtungs-Hinweis bei der zweiten Aktivierung');
+    expect(ktx.globalState.get('onboardingShown')).toBeUndefined();
+    zweiter.ext.deactivate();
+  });
+});
+
+describe('Verknuepfen-Knopf ab der ersten Lektion (16.12.2026)', () => {
+  it('Sofort-Test mit Lektionen: Statusleiste zeigt "Link account" und oeffnet das Brain-Panel', async () => {
+    gesundesBrain = true;
+    const root = neuesProjekt();
+    const { fake, ext } = await lade();
+    fake.zustand.ordner = [root];
+    fake.zustand.config['cachly.apiKey'] = TRIAL_KEY;
+    fake.zustand.config['cachly.instanceId'] = INSTANZ;
+    ext.activate(kontext());
+    await warteBis(() => fake.zustand.statusEintraege.some((e) => /Link account/.test(e.text)), 'Verknuepfen-Knopf');
+    const e = fake.zustand.statusEintraege.find((x) => /Link account/.test(x.text))!;
+    expect(e.command).toBe('cachly.showBrainHealth');
+    ext.deactivate();
+  });
+
+  it('verknuepftes Konto (cky_live_): kein Verknuepfen-Knopf', async () => {
+    gesundesBrain = true;
+    const root = neuesProjekt();
+    const { fake, ext } = await lade();
+    fake.zustand.ordner = [root];
+    fake.zustand.config['cachly.apiKey'] = LIVE_KEY;
+    fake.zustand.config['cachly.instanceId'] = INSTANZ;
+    ext.activate(kontext());
+    await warteBis(() => fake.zustand.statusEintraege.some((e) => /5 lessons/.test(e.text)), 'Statusleiste mit Zaehlern');
+    expect(fake.zustand.statusEintraege.some((e) => /Link account/.test(e.text))).toBe(false);
+    ext.deactivate();
   });
 });
 
