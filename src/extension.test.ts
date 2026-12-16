@@ -1339,3 +1339,23 @@ describe('q12: "Save your Trial Brain" im Brain-Panel', () => {
     expect(html).toContain('data-cmd="fixConnection"');
   });
 });
+
+describe('Fenster ohne Ordner: einmaliger Hinweis', () => {
+  const ordnerHinweise = (fake: { zustand: { meldungen: Array<{ text: string; knoepfe: string[] }> } }) =>
+    fake.zustand.meldungen.filter((m) => m.text.includes('open a project folder'));
+
+  it('zeigt den Hinweis mit "Open Folder" genau einmal; die naechste Aktivierung schweigt', async () => {
+    const kontextGeteilt = kontext();
+    const erster = await lade();
+    erster.ext.activate(kontextGeteilt);
+    const treffer = ordnerHinweise(erster.fake);
+    expect(treffer.length).toBe(1);
+    expect(treffer[0].knoepfe).toEqual(['Open Folder']);
+    erster.ext.deactivate();
+
+    const zweiter = await lade();
+    zweiter.ext.activate(kontextGeteilt);
+    expect(ordnerHinweise(zweiter.fake).length).toBe(0);
+    zweiter.ext.deactivate();
+  });
+});

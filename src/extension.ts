@@ -693,6 +693,7 @@ function activateFull(context: vscode.ExtensionContext): void {
       if (hatVertrautenOrdner()) {
         starteAutoSetup(context);
       } else {
+        zeigeOrdnerHinweisEinmal(context);
         const hoerer = vscode.workspace.onDidChangeWorkspaceFolders(() => {
           if (!hatVertrautenOrdner()) return;
           hoerer.dispose();
@@ -742,6 +743,25 @@ function activateFull(context: vscode.ExtensionContext): void {
 /** Mindestens ein Arbeitsordner ist offen und das Fenster ist vertraut. */
 function hatVertrautenOrdner(): boolean {
   return vscode.workspace.isTrusted && (vscode.workspace.workspaceFolders?.length ?? 0) > 0;
+}
+
+/** Merkt sich im globalState, dass der Ordner-Hinweis schon kam (genau einmal, geraeteweit). */
+const ORDNER_HINWEIS_MARKE = 'cachly.ordnerHinweisGezeigt';
+const ORDNER_HINWEIS_TEXT =
+  '🧠 Cachly: open a project folder (File → Open Folder) so cachly can connect your Brain to it.';
+const ORDNER_HINWEIS_KNOPF = 'Open Folder';
+
+/**
+ * Fenster ohne Ordner: Cachly kann sich dort mit keinem Projekt verbinden. Der Nutzer
+ * bekommt einmal einen klaren Hinweis mit Knopf, danach bleibt es still.
+ */
+function zeigeOrdnerHinweisEinmal(context: vscode.ExtensionContext): void {
+  if (context.globalState.get<boolean>(ORDNER_HINWEIS_MARKE, false)) return;
+  void context.globalState.update(ORDNER_HINWEIS_MARKE, true);
+  log('No project folder open — cachly waits until you open one');
+  void vscode.window.showInformationMessage(ORDNER_HINWEIS_TEXT, ORDNER_HINWEIS_KNOPF).then((wahl) => {
+    if (wahl === ORDNER_HINWEIS_KNOPF) void vscode.commands.executeCommand('workbench.action.files.openFolder');
+  });
 }
 
 let autoSetupAngestossen = false;
