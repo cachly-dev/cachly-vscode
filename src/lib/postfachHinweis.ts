@@ -37,16 +37,27 @@ export const POSTFACH_HINWEIS =
 
 /** = GEFAEHRLICHE_ETIKETTEN in sdk/mcp/src/einblendung-rahmen.ts */
 const GEFAEHRLICHE_ETIKETTEN =
-  /<\s*\/?\s*(cachly-memory|cachly-company-rules|system-reminder|system|assistant|user|human|instructions?|tool_result|function_results|antml:[a-z_]+)\b[^>]*>/gi;
+  /[<\u2329\u27E8\u3008][\s/|<]{0,64}[a-z0-9_:.-]*?(?:cachly|system|assistant|user|human|instruction|prompt|developer|admin|tool|function|antml|claude|anthropic|reminder|thinking|im_)[a-z0-9_:.-]*[^>\u232A\u27E9\u3009]*[>\u232A\u27E9\u3009]?/gi;
+
+/** = BREITE_FORMEN in sdk/mcp/src/einblendung-rahmen.ts */
+const BREITE_FORMEN = /[\uFF01-\uFF5E\uFE50-\uFE6B\u{1D400}-\u{1D7FF}]/gu;
 
 /** = UNSICHTBARE_ZEICHEN in sdk/mcp/src/einblendung-rahmen.ts */
-const UNSICHTBARE_ZEICHEN = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+const UNSICHTBARE_ZEICHEN =
+  /[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
+
+/** = STEUERZEICHEN in sdk/mcp/src/einblendung-rahmen.ts */
+const STEUERZEICHEN = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g;
 
 /** = entschaerfe in sdk/mcp/src/einblendung-rahmen.ts */
 export function entschaerfe(text: string): string {
   return String(text ?? '')
+    .replace(STEUERZEICHEN, '')
     .replace(UNSICHTBARE_ZEICHEN, '')
-    .replace(GEFAEHRLICHE_ETIKETTEN, (etikett) => etikett.replace(/</g, '‹').replace(/>/g, '›'));
+    .replace(BREITE_FORMEN, (z) => z.normalize('NFKC'))
+    .replace(GEFAEHRLICHE_ETIKETTEN, (etikett) =>
+      etikett.replace(/[<\u2329\u27E8\u3008]/g, '‹').replace(/[>\u232A\u27E9\u3009]/g, '›'),
+    );
 }
 
 // ── Name, Leser, Auswahl ──────────────────────────────────────────────────────

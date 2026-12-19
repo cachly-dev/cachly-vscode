@@ -50,8 +50,8 @@ describe('Handkopien aus sdk/mcp bleiben wortgleich', () => {
     expect(RAHMEN_ETIKETT).toBe(konstante(rahmen, 'RAHMEN_ETIKETT'));
   });
 
-  it('GEFAEHRLICHE_ETIKETTEN und UNSICHTBARE_ZEICHEN wie in einblendung-rahmen.ts', () => {
-    for (const name of ['GEFAEHRLICHE_ETIKETTEN', 'UNSICHTBARE_ZEICHEN']) {
+  it('GEFAEHRLICHE_ETIKETTEN, BREITE_FORMEN, UNSICHTBARE_ZEICHEN und STEUERZEICHEN wie in einblendung-rahmen.ts', () => {
+    for (const name of ['GEFAEHRLICHE_ETIKETTEN', 'BREITE_FORMEN', 'UNSICHTBARE_ZEICHEN', 'STEUERZEICHEN']) {
       expect(regexQuelle(eigen, name), name).toBe(regexQuelle(rahmen, name));
     }
   });
