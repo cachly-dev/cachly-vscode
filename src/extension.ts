@@ -26,6 +26,7 @@ import { ADRESSE_SCHWELLE, adresseCtaFaellig } from './lib/adresse';
 import { HOOK_BUENDEL } from './lib/ambient';
 import { anonKopf } from './lib/anonKopf';
 import { geraeteFrist } from './lib/geraeteFrist';
+import { ersterBrainAufruf } from './lib/ersterAufruf';
 import { fuegeInMcpJsonEin, hatCachlyMcpEintrag } from './lib/mcpJson';
 import { erkenneGitHost, ersetzeStringWert, fuegeStringWertEin } from './lib/gitHost';
 import { frischeBuendelAuf, installiereAmbientHooks, installiereClsHook, installiereCopilotHooks } from './lib/projektHooks';
@@ -2957,6 +2958,14 @@ async function finishSetup(token: string, baseUrl: string, reconnect = false) {
   lastResolvedInstanceId = instanceId;
 
   trackVSCodeEvent('vscode_setup_completed', { instanceId, once: true });
+  // Erster echter Brain-Aufruf gleich nach der Einrichtung (lib/ersterAufruf.ts): ohne ihn kam
+  // first_call_success erst, wenn der KI-Agent ein Werkzeug rief. Nur bei laufender Instanz
+  // und nur bei Erfolg gemeldet.
+  if (!instanceStillProvisioning) {
+    void ersterBrainAufruf(apiGet, baseUrl, token, instanceId).then((r) => {
+      if (r.ok) trackVSCodeEvent('first_call_success', { apiKey: token, instanceId, once: true, reason: 'vscode-health' });
+    });
+  }
   // Der Merker kommt erst jetzt: die Einrichtung ist wirklich abgeschlossen.
   if (extensionContext) void extensionContext.globalState.update('onboardingShown', true);
 
