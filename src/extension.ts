@@ -25,6 +25,7 @@ import {
 import { ADRESSE_SCHWELLE, adresseCtaFaellig } from './lib/adresse';
 import { HOOK_BUENDEL } from './lib/ambient';
 import { anonKopf } from './lib/anonKopf';
+import { geraeteFrist } from './lib/geraeteFrist';
 import { fuegeInMcpJsonEin, hatCachlyMcpEintrag } from './lib/mcpJson';
 import { erkenneGitHost, ersetzeStringWert, fuegeStringWertEin } from './lib/gitHost';
 import { frischeBuendelAuf, installiereAmbientHooks, installiereClsHook, installiereCopilotHooks } from './lib/projektHooks';
@@ -2403,7 +2404,7 @@ export async function setupAICommand(optionen?: { neuAnmelden?: boolean }) {
   // Reaches here if: instant trial failed OR user already has a key and clicked Reconnect.
   if (!apiKey) {
     // 1a. Request a device code from the API.
-    type DeviceResp = { device_code: string; user_code: string; verification_uri: string };
+    type DeviceResp = { device_code: string; user_code: string; verification_uri: string; expires_in?: number; interval?: number };
     let deviceResp: DeviceResp | null = null;
     try {
       deviceResp = await apiPostAnon(`${BASE_URL}/auth/device`, {}) as DeviceResp | null;
@@ -2425,9 +2426,11 @@ export async function setupAICommand(optionen?: { neuAnmelden?: boolean }) {
         },
         async (_progress, cancelToken) => {
           const { device_code } = deviceResp!;
-          for (let i = 0; i < 120; i++) {
+          // Frist und Abstand kommen vom Server (siehe lib/geraeteFrist.ts).
+          const { abstandMs, versuche } = geraeteFrist(deviceResp!.expires_in, deviceResp!.interval);
+          for (let i = 0; i < versuche; i++) {
             if (cancelToken.isCancellationRequested) return null;
-            await new Promise<void>((r) => setTimeout(r, 5000));
+            await new Promise<void>((r) => setTimeout(r, abstandMs));
             try {
               const poll = await apiPostAnon(`${BASE_URL}/auth/device/token`, { device_code }) as
                 { access_token?: string; error?: string } | null;
@@ -2436,7 +2439,7 @@ export async function setupAICommand(optionen?: { neuAnmelden?: boolean }) {
               // 'authorization_pending' → keep polling
             } catch { /* network glitch – keep polling */ }
           }
-          return null; // timed out after 10 min
+          return null; // Frist des Servers abgelaufen
         },
       );
 
