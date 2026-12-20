@@ -37,3 +37,38 @@ export async function ersterBrainAufruf(
     return { ok: false, grund: status === 401 || status === 403 ? 'abgewiesen' : 'fehler' };
   }
 }
+
+/** Merker in globalState: der erste Aufruf wurde schon gemeldet. */
+export const ERSTER_AUFRUF_MERKER = 'ersterAufrufGemeldet';
+
+export interface ErsterAufrufAbhaengigkeiten {
+  hole: HoleJson;
+  /** Liest den dauerhaften Merker (globalState). */
+  merkerGesetzt: () => boolean;
+  setzeMerker: () => void | Promise<void>;
+  melde: () => void;
+}
+
+/**
+ * Meldet first_call_success hoechstens EINMAL je Installation und von JEDEM Einrichtungsweg aus.
+ *
+ * Befund 20.12.2026: ersterBrainAufruf hing nur an finishSetup (manueller Assistent). Der
+ * Hauptweg silentAutoSetup (GitHub/Test-Brain ohne Klick) und jede schon eingerichtete
+ * Installation riefen ihn nie, also blieb der Trichterschritt bei 0. Wer die Instanz noch
+ * startend erwischte, wurde nie nachgeholt. Der Merker steht erst nach Erfolg, damit ein
+ * Fehlschlag (Netz, Instanz startet noch) beim naechsten Start erneut versucht wird.
+ */
+export async function meldeErstenAufrufEinmal(
+  d: ErsterAufrufAbhaengigkeiten,
+  baseUrl: string,
+  apiKey: string,
+  instanceId: string,
+): Promise<ErsterAufrufErgebnis> {
+  if (d.merkerGesetzt()) return { ok: true, grund: 'ok' };
+  const r = await ersterBrainAufruf(d.hole, baseUrl, apiKey, instanceId);
+  if (r.ok) {
+    d.melde();
+    try { await d.setzeMerker(); } catch { /* Merker ist nur eine Abkuerzung */ }
+  }
+  return r;
+}

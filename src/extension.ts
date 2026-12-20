@@ -26,7 +26,7 @@ import { ADRESSE_SCHWELLE, adresseCtaFaellig } from './lib/adresse';
 import { HOOK_BUENDEL } from './lib/ambient';
 import { anonKopf } from './lib/anonKopf';
 import { geraeteFrist } from './lib/geraeteFrist';
-import { ersterBrainAufruf } from './lib/ersterAufruf';
+import { meldeErstenAufrufEinmal, ERSTER_AUFRUF_MERKER } from './lib/ersterAufruf';
 import { fuegeInMcpJsonEin, hatCachlyMcpEintrag } from './lib/mcpJson';
 import { erkenneGitHost, ersetzeStringWert, fuegeStringWertEin } from './lib/gitHost';
 import { frischeBuendelAuf, installiereAmbientHooks, installiereClsHook, installiereCopilotHooks } from './lib/projektHooks';
@@ -658,6 +658,17 @@ function activateFull(context: vscode.ExtensionContext): void {
   );
 
   startRefreshLoop();
+
+  // Schon eingerichtete Installation: den ersten Aufruf nachholen, falls er je ausblieb
+  // (Einrichtung vor diesem Fix, Instanz startete noch, Netz weg). Merker verhindert Wiederholung.
+  {
+    const c = vscode.workspace.getConfiguration('cachly');
+    const k = c.get<string>('apiKey', '');
+    const i = c.get<string>('instanceId', '');
+    if (isValidApiKey(k) && i && !context.globalState.get<boolean>(ERSTER_AUFRUF_MERKER, false)) {
+      setTimeout(() => void ersterAufrufMelden(apiBaseUrl(vscode.workspace.getConfiguration('cachly')), k, i), 6000);
+    }
+  }
 
   // ── Trial expiry banner — shown on startup if trial key is stored ──────────
   {
@@ -2234,6 +2245,7 @@ async function silentAutoSetup(context: vscode.ExtensionContext): Promise<boolea
   // der stille Weg blieb unsichtbar, daher "abgeschlossen 0" im Trichter.
   // once:true verhindert Doppelzaehlung, falls spaeter noch finishSetup laeuft.
   trackVSCodeEvent('vscode_setup_completed', { apiKey, instanceId, once: true });
+  void ersterAufrufMelden(BASE_URL, apiKey, instanceId);
 
   // Mark onboarding done so the fallback wizard doesn't appear redundantly
   void context.globalState.update('onboardingShown', true);
@@ -2244,6 +2256,21 @@ async function silentAutoSetup(context: vscode.ExtensionContext): Promise<boolea
   detectAndSuggestFrameworks(context);
 
   return true;
+}
+
+/**
+ * Erster echter Brain-Aufruf, hoechstens einmal je Installation (lib/ersterAufruf.ts).
+ * Von finishSetup, silentAutoSetup UND dem Start schon eingerichteter Installationen
+ * gerufen; vorher deckte nur finishSetup den Schritt ab, der Hauptweg blieb bei 0.
+ */
+async function ersterAufrufMelden(baseUrl: string, apiKey: string, instanceId: string): Promise<void> {
+  const ctx = extensionContext;
+  await meldeErstenAufrufEinmal({
+    hole: apiGet,
+    merkerGesetzt: () => ctx?.globalState.get<boolean>(ERSTER_AUFRUF_MERKER, false) === true,
+    setzeMerker: async () => { await ctx?.globalState.update(ERSTER_AUFRUF_MERKER, true); },
+    melde: () => trackVSCodeEvent('first_call_success', { apiKey, instanceId, once: true, reason: 'vscode-health' }),
+  }, baseUrl, apiKey, instanceId).catch(() => undefined);
 }
 
 // ── Setup AI command — zero-friction Device Code Flow ────────────────────────
@@ -2961,11 +2988,7 @@ async function finishSetup(token: string, baseUrl: string, reconnect = false) {
   // Erster echter Brain-Aufruf gleich nach der Einrichtung (lib/ersterAufruf.ts): ohne ihn kam
   // first_call_success erst, wenn der KI-Agent ein Werkzeug rief. Nur bei laufender Instanz
   // und nur bei Erfolg gemeldet.
-  if (!instanceStillProvisioning) {
-    void ersterBrainAufruf(apiGet, baseUrl, token, instanceId).then((r) => {
-      if (r.ok) trackVSCodeEvent('first_call_success', { apiKey: token, instanceId, once: true, reason: 'vscode-health' });
-    });
-  }
+  if (!instanceStillProvisioning) void ersterAufrufMelden(baseUrl, token, instanceId);
   // Der Merker kommt erst jetzt: die Einrichtung ist wirklich abgeschlossen.
   if (extensionContext) void extensionContext.globalState.update('onboardingShown', true);
 
