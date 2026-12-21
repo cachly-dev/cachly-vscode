@@ -2,6 +2,12 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
+    // 20 s statt der Voreinstellung 5 s (22.12.2026). warteBis() in extension.test.ts
+    // wartet bis zu 8 s je Bedingung; auf einem ausgelasteten Runner riss die Voreinstellung
+    // den Test mittendrin ab (PR #1844: "Test timed out in 5000ms"). Der abgerissene Test
+    // lief im Hintergrund weiter und schrieb seine Kennung in die Projekte der beiden
+    // naechsten Tests (vscode-9), die dann ebenfalls rot wurden.
+    testTimeout: 20000,
     // Kein Test darf ins Netz: nur localhost, 127.0.0.1 und [::1] (14.12.2026).
     setupFiles: ['./src/__fixtures__/netzsperre.setup.ts'],
     // Jede Einrichtung in den Tests (writeWorkspaceFiles) wuerde sonst einen echten
