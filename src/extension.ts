@@ -4126,7 +4126,7 @@ export function buildHealthHtml(health: BrainHealth): string {
         ? `lessons are attributed to <code>${esc(configuredAuthor)}</code>`
         : 'lessons are currently unattributed'}. Cross-author metrics appear once a teammate uses this instance.</p>
       ${!configuredAuthor ? `<p><button class="mini" data-cmd="setAuthor">Set your author name</button></p>` : ''}
-      <p class="hint">Invite a teammate: run <code>npx @cachly-dev/mcp-server@latest invite &lt;email&gt;</code> — once they accept, their AI knows everything this Brain knows.</p>`;
+      <p class="hint">Invite a teammate: run <code>npx -y @cachly-dev/mcp-server@latest invite &lt;email&gt;</code> — once they accept, their AI knows everything this Brain knows.</p>`;
   }
 
   const crystalSection = health.crystal
@@ -4157,7 +4157,7 @@ export function buildHealthHtml(health: BrainHealth): string {
          <tr><td>Tokens prevented</td><td>${fmtTokens(konto.prevented)}</td><td class="hint">agent-reported via ambient-credit</td></tr>
          <tr><td><strong>Net</strong></td><td><strong class="${konto.net >= 0 ? 'pos' : 'neg'}">${vorzeichen(konto.net)}</strong></td><td></td></tr>
        </table>
-       <p class="hint">From ~/.cachly/ambient-ledger.jsonl${kontoInstanz ? ` for this Brain (${esc(kontoInstanz.slice(0, 8))}…)` : ''} — the same numbers as <code>npx @cachly-dev/mcp-server ambient-stats</code>. The cost is shown, not just the savings.${kontoRest.length ? ` Not counted: ${kontoRest.join(', ')}.` : ''}</p>`
+       <p class="hint">From ~/.cachly/ambient-ledger.jsonl${kontoInstanz ? ` for this Brain (${esc(kontoInstanz.slice(0, 8))}…)` : ''} — the same numbers as <code>npx -y @cachly-dev/mcp-server ambient-stats</code>. The cost is shown, not just the savings.${kontoRest.length ? ` Not counted: ${kontoRest.join(', ')}.` : ''}</p>`
       : `<p class="hint">Not measured yet: no entries for this Brain in ~/.cachly/ambient-ledger.jsonl. The hooks set up by <code>init</code> or <code>setup</code> write one line per briefing.${kontoRest.length ? ` On this computer: ${kontoRest.join(', ')}.` : ''}</p>`}
     ${chatZeile}`;
 

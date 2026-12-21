@@ -213,8 +213,8 @@ The canonical command-to-capability map for this extension is generated from
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `cachly.apiKey` | empty | API key from [cachly.dev](https://cachly.dev) (auto-set by `npx @cachly-dev/mcp-server@latest autopilot`) |
-| `cachly.instanceId` | empty | Brain instance ID (auto-set by `npx @cachly-dev/mcp-server@latest autopilot`) |
+| `cachly.apiKey` | empty | API key from [cachly.dev](https://cachly.dev) (auto-set by `npx -y @cachly-dev/mcp-server@latest autopilot`) |
+| `cachly.instanceId` | empty | Brain instance ID (auto-set by `npx -y @cachly-dev/mcp-server@latest autopilot`) |
 | `cachly.refreshInterval` | `300` | Auto-refresh interval in seconds |
 | `cachly.quietMode` | `false` | Suppress proactive popups while keeping status bar and Brain panel active |
 | `cachly.ambientLearning` | `true` | Enable automatic pattern detection and lesson prompts |
@@ -246,7 +246,7 @@ Current plans and limits: [cachly.dev/pricing](https://cachly.dev/pricing).
 | Tool | What it does |
 |------|-------------|
 | **This extension** | Brain panel inside VS Code |
-| **[`npx @cachly-dev/mcp-server@latest autopilot`](https://www.npmjs.com/package/@cachly-dev/mcp-server)** | One-command setup for all editors |
+| **[`npx -y @cachly-dev/mcp-server@latest autopilot`](https://www.npmjs.com/package/@cachly-dev/mcp-server)** | One-command setup for all editors |
 | **[`@cachly-dev/mcp-server`](https://www.npmjs.com/package/@cachly-dev/mcp-server)** | The Brain backend. Works in Claude Code, Cursor, GitHub Copilot, Windsurf, Cline, Continue.dev, Zed, Codex CLI, Gemini CLI, Google Antigravity, Grok Build and OpenCode |
 | **[`@cachly-dev/openclaw`](https://www.npmjs.com/package/@cachly-dev/openclaw)** | Cut LLM costs with semantic caching |
 | **[`@cachly-dev/cli`](https://www.npmjs.com/package/@cachly-dev/cli)** | Terminal CLI for Brain management |

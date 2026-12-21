@@ -2,7 +2,7 @@
 //
 // Die Regeln kommen aus @cachly-dev/audit-rules, nicht aus einem Nachbau. regeln/audit-rules.cjs ist eine
 // mechanische Kopie des Pakets (scripts/regeln-kopieren.mjs, Waechter src/lib/regeln.test.ts). So meldet die
-// IDE fuer dieselbe Datei dieselben Regelnummern wie `npx @cachly-dev/audit-rules`.
+// IDE fuer dieselbe Datei dieselben Regelnummern wie `npx -y @cachly-dev/audit-rules`.
 // Hier steht nur die Uebersetzung Befund -> Stelle im Editor.
 
 import * as path from 'path';
