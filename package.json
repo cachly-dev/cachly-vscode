@@ -127,6 +127,19 @@
       {
         "command": "cachly.auditRuleFiles",
         "title": "Cachly: Scan AI Rule Files (local, offline)"
+      },
+      {
+        "command": "cachly.projectMemory.check",
+        "title": "Cachly: Check Project Memory (real test recall)",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "cachly.projectMemory.repair",
+        "title": "Cachly: Repair Connection (project memory)"
+      },
+      {
+        "command": "cachly.projectMemory.useInAgent",
+        "title": "Cachly: Use Project Memory in Agent Context"
       }
     ],
     "viewsContainers": {
@@ -140,6 +153,11 @@
     },
     "views": {
       "cachly-brain": [
+        {
+          "id": "cachly.projectMemoryView",
+          "name": "Cachly · Project Memory",
+          "when": "isWorkspaceTrusted"
+        },
         {
           "id": "cachly.fileLessonsView",
           "name": "For This File"
@@ -169,6 +187,19 @@
           "command": "cachly.saveSelectionAsLesson",
           "when": "editorHasSelection",
           "group": "navigation@99"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "cachly.projectMemory.check",
+          "when": "view == cachly.projectMemoryView",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "cachly.projectMemory.useInAgent",
+          "when": "isWorkspaceTrusted"
         }
       ]
     },
@@ -370,7 +401,10 @@
       "cachly.saveSelectionAsLesson": "brain_lessons",
       "cachly.importFromGit": "brain_lessons",
       "cachly.inviteTeammate": "team_org_brain",
-      "cachly.auditRuleFiles": "setup_auth"
+      "cachly.auditRuleFiles": "setup_auth",
+      "cachly.projectMemory.check": "semantic_cache_search",
+      "cachly.projectMemory.repair": "setup_auth",
+      "cachly.projectMemory.useInAgent": "semantic_cache_search"
     },
     "chatCommands": {
       "recall": "semantic_cache_search",

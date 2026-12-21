@@ -64,6 +64,11 @@ import {
 } from './lib/postfachHinweis';
 import { PostfachStromLaeufer, stromPfad, type StromAntwort } from './lib/postfachStrom';
 import { oeffneImChat } from './lib/postfachChat';
+import {
+  BEFEHL as PROJEKT_SPEICHER_BEFEHL, ERSTER_RECALL_MERKER, agentKontextText, arbeitsbereichSchluessel,
+  bauProjektSpeicherKnoten, erzeugeRecallMelder, pruefeProjektSpeicher, reparaturFuer,
+  type ProjektInfo, type ProjektSpeicherStand, type RecallPfad,
+} from './lib/projektSpeicher';
 
 interface TopLesson {
   topic: string;
@@ -549,6 +554,9 @@ function activateFull(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('cachly.saveSelectionAsLesson', saveSelectionAsLessonCommand),
     vscode.commands.registerCommand('cachly.importFromGit', importFromGitCommand),
     vscode.commands.registerCommand('cachly.inviteTeammate', inviteTeammateCommand),
+    vscode.commands.registerCommand(PROJEKT_SPEICHER_BEFEHL.pruefen, () => pruefeProjektSpeicherJetzt()),
+    vscode.commands.registerCommand(PROJEKT_SPEICHER_BEFEHL.reparieren, repariereProjektSpeicher),
+    vscode.commands.registerCommand(PROJEKT_SPEICHER_BEFEHL.uebernehmen, uebernehmeInAgentKontext),
   );
 
   // Wave 2 + Wave 3: Activity Bar Sidebar, native MCP provider, and offline AI rule scanner
@@ -1557,6 +1565,8 @@ function registerChatParticipant(context: vscode.ExtensionContext): void {
       }
       // The endpoint ignores `limit` and returns every lesson; cap client-side.
       const lessons = allLessons.slice(0, limit);
+      // Echter Recall mit Treffern aus @cachly: Pfad der Erweiterung, nicht des MCP-Servers.
+      meldeRecallTreffer('extension_native_recall', lessons.length, instanceId);
       const more = allLessons.length - lessons.length;
 
       // Lesson bodies can contain raw markdown (---, #, code, YAML), URL-encoded
@@ -3808,10 +3818,10 @@ const _trackedThisSession = new Set<string>();
 function trackVSCodeEvent(
   event: string,
   opts?: { apiKey?: string; instanceId?: string; once?: boolean; reason?: string },
-): void {
+): Promise<boolean> {
   const { apiKey = '', instanceId = '', once = false, reason } = opts ?? {};
   if (once) {
-    if (_trackedThisSession.has(event)) return;
+    if (_trackedThisSession.has(event)) return Promise.resolve(false);
     _trackedThisSession.add(event);
   }
   const config = vscode.workspace.getConfiguration('cachly');
@@ -3820,7 +3830,9 @@ function trackVSCodeEvent(
   // Scheitert das Senden (Netz weg), gibt der Merker das Ereignis wieder frei, damit
   // der naechste Aufruf es nachholt. Frueher blieb es fuer die ganze Sitzung verloren.
   // Hinweis: apiPostAnon wirft nur bei Netzfehlern, nicht bei 4xx/5xx-Antworten.
-  void apiPostAnon(`${baseUrl}/api/v1/telemetry/mcp`, {
+  // Liefert true, sobald die API geantwortet hat (lib/projektSpeicher.ts setzt erst dann
+  // seinen Merker). Aufrufer, die nur feuern wollen, ignorieren das Ergebnis.
+  return apiPostAnon(`${baseUrl}/api/v1/telemetry/mcp`, {
     event,
     version: extensionVersion,
     // Das Programm (VS Code, Cursor, Windsurf …) und seine Fassung; `source`
@@ -3831,9 +3843,10 @@ function trackVSCodeEvent(
     instance_id: instanceId,
     // Nur ein Stichwort wie "vscode-mcp-json", nie Pfade oder Namen (API: sauberGrund, 32 Zeichen).
     ...(reason ? { reason } : {}),
-  }, effectiveKey).catch(() => {
+  }, effectiveKey).then(() => true, () => {
     // Telemetrie darf die UX nie brechen. Nur der Merker wird zurueckgenommen.
     if (once) _trackedThisSession.delete(event);
+    return false;
   });
 }
 
@@ -4673,6 +4686,9 @@ async function recallForFileCommand(): Promise<void> {
           return;
         }
 
+        // Echter Recall mit Treffern: Trichter-Meldung, Pfad der Erweiterung selbst.
+        meldeRecallTreffer('extension_native_recall', lessons.length, instanceId);
+
         // Show results in a webview panel
         const panel = vscode.window.createWebviewPanel(
           'cachlyRecall',
@@ -4850,6 +4866,8 @@ function createSimpleTreeProvider(getNodes: () => Promise<SidebarNode[]> | Sideb
     people: 'organization',
     shield: 'shield',
     pulse: 'pulse',
+    circle: 'circle-outline',
+    sync: 'sync~spin',
   };
 
   return {
@@ -4870,8 +4888,214 @@ function createSimpleTreeProvider(getNodes: () => Promise<SidebarNode[]> | Sideb
   };
 }
 
+// ── "Cachly · Project Memory": drei Stufen bis zum ersten echten Treffer ─────────
+// Die Logik steht rein in lib/projektSpeicher.ts. Hier nur Anbindung an VS Code.
+
+let projektSpeicherStand: ProjektSpeicherStand | undefined;
+let projektSpeicherLaeuft: Promise<ProjektSpeicherStand | undefined> | undefined;
+let projektSpeicherNeuZeichnen: (() => void) | undefined;
+let projektSpeicherAutoGelaufen = false;
+let recallMelder: ReturnType<typeof erzeugeRecallMelder> | undefined;
+
+/** Der Melder fuer workspace_detected/first_recall_success (einmal je Aktivierung erzeugt). */
+function holeRecallMelder(): ReturnType<typeof erzeugeRecallMelder> | undefined {
+  const ctx = extensionContext;
+  if (!ctx) return undefined;
+  recallMelder ??= erzeugeRecallMelder({
+    lies: (name, vorgabe) => ctx.globalState.get(name, vorgabe),
+    schreibe: (name, wert) => ctx.globalState.update(name, wert),
+    sende: (event, grund) => {
+      const cfg = vscode.workspace.getConfiguration('cachly');
+      return trackVSCodeEvent(event, {
+        apiKey: cfg.get<string>('apiKey', ''),
+        instanceId: lastResolvedInstanceId,
+        reason: grund,
+      });
+    },
+  });
+  return recallMelder;
+}
+
+/** Das aktive Projekt: erster Ordner und Git-Wurzel der aktiven Datei (sonst des Ordners). */
+async function aktivesProjekt(): Promise<ProjektInfo> {
+  const ordner = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const aktiv = vscode.window.activeTextEditor?.document.uri;
+  const start = aktiv && aktiv.scheme === 'file' ? aktiv.fsPath : ordner;
+  const gitWurzel = start ? await findGitRoot(start).catch(() => undefined) : undefined;
+  return { ordner, gitWurzel };
+}
+
+/**
+ * Meldet einen ECHTEN Recall mit Treffern (lib/projektSpeicher.ts). Ein leerer Recall
+ * (treffer 0) meldet nichts. Wirft nie und blockiert nichts.
+ */
+function meldeRecallTreffer(pfad: RecallPfad, treffer: number, instanceId: string): void {
+  if (!(treffer > 0)) return;
+  const melder = holeRecallMelder();
+  if (!melder) return;
+  void aktivesProjekt()
+    .then((p) => melder({ pfad, treffer, arbeitsbereich: arbeitsbereichSchluessel(p, instanceId) }))
+    .then((gesendet) => { if (gesendet.length) log('project memory telemetry', gesendet.join(', '), pfad); })
+    .catch(() => undefined);
+}
+
+/** Ist der KI-Agent dieses Programms an das Brain angebunden? */
+function agentIstAngebunden(p: ProjektInfo): boolean {
+  if (nativeMcpHandle?.registered || cursorAnbindung) return true;
+  if (windsurfStand === 'geschrieben' || windsurfStand === 'schon-da') return true;
+  const wurzeln = [...new Set([p.gitWurzel, p.ordner].filter((x): x is string => Boolean(x)))];
+  return wurzeln.some((w) => ['.vscode/mcp.json', '.mcp.json', '.cursor/mcp.json'].some((datei) => {
+    try { return hatCachlyMcpEintrag(fs.readFileSync(path.join(w, datei), 'utf8')); } catch { return false; }
+  }));
+}
+
+/** Prueft die drei Stufen (mit echtem Test-Recall) und zeichnet die Ansicht neu. */
+async function pruefeProjektSpeicherJetzt(): Promise<ProjektSpeicherStand | undefined> {
+  if (projektSpeicherLaeuft) return projektSpeicherLaeuft;
+  projektSpeicherLaeuft = (async () => {
+    projektSpeicherNeuZeichnen?.();
+    try {
+      const cfg = vscode.workspace.getConfiguration('cachly');
+      const apiKey = cfg.get<string>('apiKey', '').trim();
+      const instanceId = await getEffectiveInstanceId();
+      const projekt = await aktivesProjekt();
+      const datei = vscode.window.activeTextEditor?.document.fileName;
+      const stand = await pruefeProjektSpeicher({
+        baseUrl: apiBaseUrl(cfg),
+        apiKey,
+        instanceId,
+        projekt,
+        agentAngebunden: agentIstAngebunden(projekt),
+        schluesselGueltig: isValidApiKey,
+        hole: apiGet,
+        sende: apiPost,
+        abweisungAus: hilfeZuFehler,
+        zusatzAnfrage: datei ? path.basename(datei) : undefined,
+      });
+      projektSpeicherStand = stand;
+      log('project memory', stand.konto.art, stand.projekt.art, stand.recall.art);
+      if (stand.recall.art === 'treffer') {
+        meldeRecallTreffer('extension_native_recall', stand.recall.treffer.length, instanceId);
+      }
+      return stand;
+    } catch (e) {
+      log('project memory check failed', (e as Error).message);
+      return projektSpeicherStand;
+    } finally {
+      projektSpeicherLaeuft = undefined;
+      projektSpeicherNeuZeichnen?.();
+    }
+  })();
+  return projektSpeicherLaeuft;
+}
+
+/**
+ * "Repair connection": der EINE Knopf. Fuehrt die Reparatur fuer die erste rote Stufe
+ * aus und prueft danach erneut. Kein manuelles Debuggen.
+ */
+async function repariereProjektSpeicher(): Promise<void> {
+  const stand = projektSpeicherStand ?? await pruefeProjektSpeicherJetzt();
+  const reparatur = stand ? reparaturFuer(stand) : 'erneut';
+  log('project memory repair', reparatur ?? 'none');
+  const cfg = vscode.workspace.getConfiguration('cachly');
+  const baseUrl = apiBaseUrl(cfg);
+  const apiKey = cfg.get<string>('apiKey', '').trim();
+  try {
+    switch (reparatur) {
+      case 'anmelden':
+        await setupAICommand(apiKey ? { neuAnmelden: true } : undefined);
+        break;
+      case 'kennung': {
+        const aktuelle = await getEffectiveInstanceId();
+        const imHeim = await liesHeimKennung(apiKey);
+        if (imHeim && imHeim !== aktuelle && isValidInstanceId(imHeim)) {
+          await ersetzeGespeicherteInstanz(baseUrl, apiKey, aktuelle, imHeim);
+        } else {
+          await setupAICommand({ neuAnmelden: true });
+        }
+        break;
+      }
+      case 'ordner':
+        await vscode.commands.executeCommand('workbench.action.files.openFolder');
+        return; // VS Code laedt das Fenster neu; die Pruefung laeuft dort.
+      case 'mcp': {
+        const instanceId = await getEffectiveInstanceId();
+        const copilot = await writeWorkspaceFiles(baseUrl, apiKey, instanceId).catch(() => undefined);
+        meldeAnbindung(copilot, apiKey, instanceId);
+        nativeMcpHandle?.refresh();
+        cursorAnbindung?.refresh();
+        break;
+      }
+      default:
+        break;
+    }
+  } catch (e) {
+    log('project memory repair failed', (e as Error).message);
+  }
+  projektSpeicherStand = undefined;
+  const neu = await pruefeProjektSpeicherJetzt();
+  const rest = neu ? reparaturFuer(neu) : 'erneut';
+  if (rest) {
+    const wahl = await vscode.window.showWarningMessage(
+      '🧠 cachly: the connection is still not complete. The logs show the last step.',
+      'Show logs',
+    );
+    if (wahl === 'Show logs') getOutputChannel().show(true);
+  } else {
+    vscode.window.setStatusBarMessage('$(pass) cachly: project memory connected.', 5000);
+  }
+  updateStatusBar();
+}
+
+/** "Use in agent context": oeffnet den Chat mit den Treffern (gesendet wird nichts). */
+async function uebernehmeInAgentKontext(index?: unknown): Promise<void> {
+  const r = projektSpeicherStand?.recall;
+  if (!r || r.art !== 'treffer') {
+    void vscode.commands.executeCommand(PROJEKT_SPEICHER_BEFEHL.pruefen);
+    return;
+  }
+  const auswahl = typeof index === 'number' && r.treffer[index] ? [r.treffer[index]] : r.treffer;
+  const text = agentKontextText(auswahl, r.anfrage);
+  await oeffneImChat(text, {
+    alleBefehle: () => vscode.commands.getCommands(true),
+    fuehreAus: (befehl, ...args) => vscode.commands.executeCommand(befehl, ...args),
+    schreibeZwischenablage: (t) => vscode.env.clipboard.writeText(t),
+    statusHinweis: (t, ms) => { vscode.window.setStatusBarMessage(t, ms); },
+  });
+  recordAmbientInjection(estimateTokens(text), auswahl.length);
+}
+
+/**
+ * Die Ansicht registrieren. Der echte Test-Recall laeuft von selbst nur, solange diese
+ * Installation noch nie einen Treffer hatte, und dann hoechstens einmal je Sitzung,
+ * wenn die Ansicht sichtbar wird. Danach nur auf Klick: die Erweiterung ruft /recall
+ * nie als Herzschlag (siehe showStartupBriefing).
+ */
+function registriereProjektSpeicherAnsicht(context: vscode.ExtensionContext): void {
+  const provider = createSimpleTreeProvider(() =>
+    bauProjektSpeicherKnoten(projektSpeicherStand, Boolean(projektSpeicherLaeuft) && !projektSpeicherStand));
+  if (!provider) return;
+  projektSpeicherNeuZeichnen = sidebarRefreshListeners[sidebarRefreshListeners.length - 1];
+  const autoPruefen = () => {
+    if (projektSpeicherAutoGelaufen || projektSpeicherStand) return;
+    if (context.globalState.get<boolean>(ERSTER_RECALL_MERKER, false)) return;
+    projektSpeicherAutoGelaufen = true;
+    void pruefeProjektSpeicherJetzt();
+  };
+  if (typeof vscode.window.createTreeView === 'function') {
+    const ansicht = vscode.window.createTreeView('cachly.projectMemoryView', { treeDataProvider: provider });
+    context.subscriptions.push(ansicht);
+    if (ansicht.visible) autoPruefen();
+    context.subscriptions.push(ansicht.onDidChangeVisibility((e) => { if (e.visible) autoPruefen(); }));
+  } else {
+    context.subscriptions.push(vscode.window.registerTreeDataProvider('cachly.projectMemoryView', provider));
+  }
+}
+
 function initSidebarAndNativeMcp(context: vscode.ExtensionContext): void {
   sidebarRefreshListeners = [];
+
+  try { registriereProjektSpeicherAnsicht(context); } catch { /* test mock without tree view API */ }
 
   try {
     if (typeof vscode.window.registerTreeDataProvider === 'function') {
@@ -4941,6 +5165,8 @@ function initSidebarAndNativeMcp(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('cachly')) {
+        // Schluessel oder Projekt-ID geaendert: der alte Stand gilt nicht mehr.
+        projektSpeicherStand = undefined;
         nativeMcpHandle?.refresh();
         cursorAnbindung?.refresh();
         refreshSidebars();

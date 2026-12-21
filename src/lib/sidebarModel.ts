@@ -17,7 +17,7 @@ export interface SidebarNode {
   tooltip?: string;
   commandId?: string;
   commandArgs?: unknown[];
-  icon?: 'error' | 'warning' | 'pass' | 'book' | 'sparkle' | 'plug' | 'git' | 'people' | 'shield' | 'pulse';
+  icon?: 'error' | 'warning' | 'pass' | 'book' | 'sparkle' | 'plug' | 'git' | 'people' | 'shield' | 'pulse' | 'circle' | 'sync';
 }
 
 export function buildTeamJoinCommand(instanceId: string | undefined): string {
