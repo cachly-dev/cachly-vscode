@@ -44,6 +44,8 @@ function frischerZustand() {
   vertrauenHoerer: new Set<() => void>(),
   ordnerHoerer: new Set<() => void>(),
   geoeffnet: [] as string[],
+  /** true = der Mensch hat "Cancel" am Fortschritt geklickt (withProgress). */
+  fortschrittAbgebrochen: false,
   chatTeilnehmer: [] as string[],
   /** Cursors eigene Schnittstelle (vscode.cursor.mcp); undefined = kein Cursor. */
   cursorMcp: undefined as
@@ -223,7 +225,8 @@ export const window = {
   showInputBox: async () => undefined,
   showQuickPick: async () => undefined,
   setStatusBarMessage: () => entsorgbar(),
-  withProgress: async (_o: unknown, aufgabe: (p: { report(): void }) => Promise<unknown>) => aufgabe({ report: () => undefined }),
+  withProgress: async (_o: unknown, aufgabe: (p: { report(): void }, t: { readonly isCancellationRequested: boolean }) => Promise<unknown>) =>
+    aufgabe({ report: () => undefined }, { get isCancellationRequested() { return zustand.fortschrittAbgebrochen; } }),
   createWebviewPanel: () => ({ webview: { html: '', onDidReceiveMessage: ereignis() }, onDidDispose: ereignis(), reveal: () => undefined, dispose: () => undefined }),
   createOutputChannel: () => ({ appendLine: () => undefined, show: () => undefined, dispose: () => undefined }),
   createStatusBarItem(): Statuseintrag & { show(): void; hide(): void; dispose(): void } {

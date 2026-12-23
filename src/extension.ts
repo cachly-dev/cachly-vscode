@@ -804,6 +804,9 @@ function starteAutoSetup(context: vscode.ExtensionContext): void {
         // Ein Klick auf "Set up now" oeffnet die Einrichtung; sonst bleibt die Statusleiste
         // als dauerhafter Hinweis ("Connect your Brain") stehen.
         updateStatusBar();
+        // Ohne dieses Ereignis war "0 abgeschlossen" im Bericht nicht zu deuten: niemand
+        // gefragt oder niemand geklickt? (23.12.2026)
+        trackVSCodeEvent('vscode_setup_offered', { once: true });
         void vscode.window.showInformationMessage(
           '🧠 Your AI forgets everything between sessions. Cachly gives it permanent memory. Free, 60-second setup.',
           'Set up now',
@@ -2332,6 +2335,14 @@ async function tryGitHubSilentAuth(
   }
 }
 
+/** Warum die Anmeldung im Browser endete, je Grund aus device_flow_failed. */
+const ANMELDUNG_ENDE: Record<string, string> = {
+  cancelled: '🧠 Cachly: sign-in cancelled. Nothing was changed.',
+  access_denied: '🧠 Cachly: the sign-in was denied in the browser. Nothing was changed.',
+  expired_token: '🧠 Cachly: the sign-in code expired before it was confirmed. Try again to get a new one.',
+  timeout: '🧠 Cachly: the sign-in code expired before it was confirmed. Try again to get a new one.',
+};
+
 export async function setupAICommand(optionen?: { neuAnmelden?: boolean }) {
   const config = vscode.workspace.getConfiguration('cachly');
   const BASE_URL = apiBaseUrl(config);
@@ -2451,11 +2462,17 @@ export async function setupAICommand(optionen?: { neuAnmelden?: boolean }) {
     }
 
     if (deviceResp?.device_code) {
+      // Lehnt die API den Sofort-Test ab (403 sign_in_required), ist die Anmeldung im
+      // Browser ohne GitHub-Sitzung der einzige Weg. Bis 23.12.2026 meldete sie weder
+      // Beginn noch Ende; wer hier aufgab, war unsichtbar.
+      // Gleiche Namen wie der MCP-Server, ohne `once`: ein zweiter Versuch zaehlt.
+      trackVSCodeEvent('device_flow_started');
       // 1b. Open browser to approval page with the code pre-filled.
       const approvalUrl = `${deviceResp.verification_uri}?code=${deviceResp.user_code}`;
       void vscode.env.openExternal(vscode.Uri.parse(approvalUrl));
 
       // 1c. Poll in background while showing progress notification.
+      let grund = 'timeout';
       const obtained = await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
@@ -2467,13 +2484,13 @@ export async function setupAICommand(optionen?: { neuAnmelden?: boolean }) {
           // Frist und Abstand kommen vom Server (siehe lib/geraeteFrist.ts).
           const { abstandMs, versuche } = geraeteFrist(deviceResp!.expires_in, deviceResp!.interval);
           for (let i = 0; i < versuche; i++) {
-            if (cancelToken.isCancellationRequested) return null;
+            if (cancelToken.isCancellationRequested) { grund = 'cancelled'; return null; }
             await new Promise<void>((r) => setTimeout(r, abstandMs));
             try {
               const poll = await apiPostAnon(`${BASE_URL}/auth/device/token`, { device_code }) as
                 { access_token?: string; error?: string } | null;
               if (poll?.access_token) return poll.access_token;
-              if (poll?.error === 'expired_token' || poll?.error === 'access_denied') return null;
+              if (poll?.error === 'expired_token' || poll?.error === 'access_denied') { grund = poll.error; return null; }
               // 'authorization_pending' → keep polling
             } catch { /* network glitch – keep polling */ }
           }
@@ -2482,12 +2499,19 @@ export async function setupAICommand(optionen?: { neuAnmelden?: boolean }) {
       );
 
       if (!obtained) {
-        vscode.window.showWarningMessage('Cachly: setup cancelled or timed out.');
+        trackVSCodeEvent('device_flow_failed', { reason: grund });
+        // Eigener Satz je Grund und ein Knopf: "cancelled or timed out" liess offen, was
+        // geschah, und fuehrte nirgends weiter.
+        void vscode.window.showWarningMessage(ANMELDUNG_ENDE[grund] ?? ANMELDUNG_ENDE.timeout, 'Try again').then((a) => {
+          if (a === 'Try again') void setupAICommand(reconnect ? { neuAnmelden: true } : undefined);
+        });
         return;
       }
       apiKey = obtained;
+      trackVSCodeEvent('device_flow_completed', { apiKey });
       await config.update('apiKey', apiKey, vscode.ConfigurationTarget.Global);
     } else {
+      trackVSCodeEvent('device_flow_failed', { reason: 'device_flow_unavailable' });
       // vscode-3: Wer das Konto wechseln will, bekommt kein neues Test-Brain untergeschoben.
       if (reconnect) {
         void vscode.window.showWarningMessage(
