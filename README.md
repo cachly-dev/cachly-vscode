@@ -5,7 +5,7 @@
 >
 > **Instant value from second 1, even before signing in.** Open any repo with `CLAUDE.md`, `.cursorrules`, `AGENTS.md`, `SKILL.md` or `copilot-instructions.md` and the built-in offline scanner highlights leaked secrets, hidden prompt injections, invisible Unicode and dead paths with zero network calls.
 >
-> **Free forever for solo projects.** Sign in once in the browser (GitHub, Google or e-mail). The Free plan includes 1 Brain and 500 recalls/month with no credit card. Paid Team (€15/seat) and Business (€29/seat, SSO) plans start with a 7-day trial. Hosted in the EU (Germany). By default, no generative AI model reads or rewrites your lessons. A small ranking model in the EU only scores them.
+> **Free forever for solo projects.** Sign in once in the browser (GitHub, Google or e-mail). The Free plan includes 1 Brain and 500 recalls/month with no credit card. Paid Team (€15/seat, from 2 seats) starts with 14 days free, no card needed. Business (€29/seat, SSO) starts with a 7-day trial and needs a card. Hosted in the EU (Germany). By default, no generative AI model reads or rewrites your lessons. A small ranking model in the EU only scores them.
 
 <p align="center">
   <a href="https://marketplace.visualstudio.com/items?itemName=cachly-dev.cachly-brain">
@@ -136,7 +136,7 @@ The status bar says what is wrong (unknown key, removed key, wrong Brain ID). On
 Once a trial Brain holds 5 lessons, the Brain panel offers **Save to free account**. One sign-in moves the Brain and its lessons into your account.
 
 ### 🚀 One-Click Sign-in & Setup
-Click **Connect Brain** in the Cachly Brain sidebar: sign in once in the browser (GitHub, Google or e-mail), free plan with no credit card. Paid Team and Business plans include a 7-day trial.
+Click **Connect Brain** in the Cachly Brain sidebar: sign in once in the browser (GitHub, Google or e-mail), free plan with no credit card. Team starts with 14 days free, no card needed; Business starts with a 7-day trial and needs a card.
 
 ---
 
