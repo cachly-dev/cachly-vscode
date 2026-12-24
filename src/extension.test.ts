@@ -68,6 +68,8 @@ let lernenAbgelehnt409: string | undefined;
 let lernenNurLesen402 = false;
 /** 16.12.2026: Antwort auf POST /auth/instant-trial mit 403 sign_in_required (Standard seit PR #964). */
 let instantTrialAbgelehnt = false;
+/** 24.12.2026: haelt die Antwort auf POST /instances/<INSTANZ>/learn zurueck, bis der Test sie freigibt. */
+let lernenHaelt: Promise<void> | undefined;
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -75,8 +77,9 @@ beforeAll(async () => {
     anfragen.push(eintrag);
     const teile: Buffer[] = [];
     req.on('data', (t: Buffer) => teile.push(t));
-    req.on('end', () => {
+    req.on('end', async () => {
       eintrag.body = Buffer.concat(teile).toString('utf8');
+      if (lernenHaelt && req.method === 'POST' && req.url === `/api/v1/instances/${INSTANZ}/learn`) await lernenHaelt;
       res.setHeader('Content-Type', 'application/json');
       if (instantTrialAbgelehnt && req.method === 'POST' && req.url === '/auth/instant-trial') {
         res.statusCode = 403;
@@ -144,6 +147,7 @@ beforeEach(() => {
   lernenAbgelehnt409 = undefined;
   lernenNurLesen402 = false;
   instantTrialAbgelehnt = false;
+  lernenHaelt = undefined;
   heim = tmp('heim');
   (globalThis as { __CACHLY_TEST_HOME?: string }).__CACHLY_TEST_HOME = heim;
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
@@ -835,6 +839,47 @@ describe('Brain geloescht (404), Schluessel gilt noch', () => {
     await ctx.globalState.update('cachly.offlineLessonQueue', [lektion(3)]);
     await ext.flushOfflineQueue();
     expect(autoAufrufe().length).toBe(1);
+    ext.deactivate();
+  });
+
+  // 24.12.2026 (rot in PR #1988, auf langsamem Runner): Der Start-Durchlauf hing noch an der alten
+  // Kennung, waehrend die Statusabfrage das neue Brain anlegte und dessen Durchlauf alles abschickte.
+  // Die spaete 404 schrieb beide Lektionen zurueck: 5 Minuten spaeter kamen sie doppelt an.
+  it('spaete 404 der alten Kennung schreibt abgeschickte Lektionen nicht zurueck', async () => {
+    const { fake, ext, ctx } = await aufbau(TRIAL_KEY);
+    let freigeben!: () => void;
+    lernenHaelt = new Promise<void>((r) => { freigeben = r; });
+    ext.activate(ctx as never);
+    await warteBis(() => lernAufrufe(INSTANZ).length === 1, 'Start-Durchlauf haengt an der alten Kennung');
+    await warteBis(() => fake.zustand.meldungen.some((m) => ERSATZ_INFO.test(m.text)), 'neues Brain angelegt');
+    for (let i = 0; i < 20; i++) { await vi.advanceTimersByTimeAsync(50); await new Promise((r) => setImmediate(r)); }
+    freigeben();
+    await warteBis(() => warteschlange(ctx) === 0 && lernAufrufe(NEUE_INSTANZ).length >= 2, 'Warteschlange leer');
+    for (let i = 0; i < 20; i++) { await vi.advanceTimersByTimeAsync(50); await new Promise((r) => setImmediate(r)); }
+    await ext.flushOfflineQueue();
+
+    expect(warteschlange(ctx)).toBe(0);
+    expect(lernAufrufe(NEUE_INSTANZ).map((a) => JSON.parse(a.body!).topic)).toEqual(['t1', 't2']); // jede genau einmal
+    expect(autoAufrufe().length).toBe(1);
+    ext.deactivate();
+  });
+
+  it('eine waehrend des Abschickens eingereihte Lektion geht nicht verloren', async () => {
+    const { ext, ctx } = await aufbau(LIVE_KEY);
+    await ctx.globalState.update('cachly.offlineLessonQueue', []);
+    ext.activate(ctx as never);
+    let freigeben!: () => void;
+    lernenHaelt = new Promise<void>((r) => { freigeben = r; });
+    await ctx.globalState.update('cachly.offlineLessonQueue', [lektion(1), lektion(2)]);
+    const durchlauf = ext.flushOfflineQueue();
+    await warteBis(() => lernAufrufe(INSTANZ).length === 1, 'Durchlauf laeuft');
+    // Wie VS Code: globalState liefert nach update() eine Kopie, nicht dasselbe Array.
+    await ctx.globalState.update('cachly.offlineLessonQueue', [lektion(1), lektion(2), lektion(3)]);
+    freigeben();
+    await durchlauf;
+
+    const themen = (ctx.globalState.get('cachly.offlineLessonQueue') as Array<{ topic: string }>).map((l) => l.topic);
+    expect(themen).toEqual(['t1', 't2', 't3']);
     ext.deactivate();
   });
 

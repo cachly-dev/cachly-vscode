@@ -10,8 +10,9 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { buildClsPostCommitHook, CLS_HOOK_VERSION, parseJsonc } from './config';
+import { buildClsPostCommitHook, CLS_HOOK_VERSION, hatKommentare, parseJsonc } from './config';
 import {
+  apiZeile,
   buildAmbientHook,
   mergeAmbientSettings,
   AMBIENT_SCRIPT_NAMES,
@@ -21,6 +22,8 @@ import {
   type AmbientHookPaths,
   type ClaudeSettingsLike,
 } from './ambient';
+
+const istObjekt = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 type Log = (message: string, ...details: unknown[]) => void;
 const keinLog: Log = () => undefined;
@@ -81,6 +84,8 @@ export async function installiereAmbientHooks(
   instanceId: string,
   buendelQuelle: string,
   log: Log = keinLog,
+  /** Fehlt sie (Altbestand), bleibt die Adresse, die schon im Skript steht. */
+  apiUrl?: string,
 ): Promise<void> {
   try {
     const hookDir = path.join(root, '.claude', 'hooks');
@@ -116,9 +121,10 @@ export async function installiereAmbientHooks(
     for (const event of events) {
       const p = path.join(hookDir, AMBIENT_SCRIPT_NAMES[event]);
       paths[event] = `\${CLAUDE_PROJECT_DIR}/.claude/hooks/${AMBIENT_SCRIPT_NAMES[event]}`;
-      const script = buildAmbientHook(event, instanceId) + '\n';
       let prev = '';
       try { prev = await fs.promises.readFile(p, 'utf8'); } catch { /* neu */ }
+      const bisher = /^process\.env\.CACHLY_API_URL \|\|= '([^'\\\n]+)';$/m.exec(prev)?.[1];
+      const script = buildAmbientHook(event, instanceId, apiUrl ?? bisher) + '\n';
       if (prev !== script) {
         await fs.promises.writeFile(p, script, 'utf8');
         try { await fs.promises.chmod(p, 0o755); } catch { /* Windows */ }
@@ -130,12 +136,17 @@ export async function installiereAmbientHooks(
     let existing: ClaudeSettingsLike = {};
     let lesbar = true;
     try {
-      existing = parseJsonc(await fs.promises.readFile(settingsPath, 'utf8')) as ClaudeSettingsLike;
+      const roh = await fs.promises.readFile(settingsPath, 'utf8');
+      if (hatKommentare(roh)) throw new Error('it contains comments, which rewriting would delete');
+      existing = (roh.trim() ? parseJsonc(roh) : {}) as ClaudeSettingsLike;
+      if (!istObjekt(existing) || (existing.hooks !== undefined && !istObjekt(existing.hooks))) {
+        throw new Error('it is not a settings object');
+      }
     } catch (e) {
       try {
         await fs.promises.stat(settingsPath);
         lesbar = false; // gibt es, laesst sich aber nicht lesen: nie ueberschreiben
-        log('.claude/settings.json exists but could not be parsed — not overwriting', (e as Error).message);
+        log('.claude/settings.json left untouched, hooks not wired', (e as Error).message);
       } catch { /* wirklich neu */ }
     }
     if (lesbar) {
@@ -167,6 +178,7 @@ export async function installiereCopilotHooks(
   instanceId: string,
   buendelQuelle: string,
   log: Log = keinLog,
+  apiUrl?: string,
 ): Promise<void> {
   try {
     const buendel = await fs.promises.readFile(buendelQuelle, 'utf8');
@@ -195,6 +207,7 @@ export async function installiereCopilotHooks(
       `// Blockiert nie: jeder Fehler endet mit Exit 0. Ruft das Buendel daneben`,
       `// (${HOOK_BUENDEL}) in diesem Prozess.`,
       `process.env.CACHLY_BRAIN_INSTANCE_ID = '${instanceId.replace(/[^A-Za-z0-9_-]/g, '')}';`,
+      ...apiZeile(apiUrl),
       `process.argv.push('--copilot');`,
       `try {`,
       `  await import('./${HOOK_BUENDEL}');`,

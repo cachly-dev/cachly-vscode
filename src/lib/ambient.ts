@@ -57,6 +57,20 @@ function jsString(s: string): string {
 }
 
 /**
+ * Die Zeile mit einer eigenen API-Adresse (wie apiZeile in sdk/mcp/src/ambient-hooks.ts).
+ * Ohne sie gingen Prompt und Schluessel eines eigenen Servers an api.cachly.dev.
+ */
+export function apiZeile(apiUrl: string | undefined): string[] {
+  try {
+    const u = new URL((apiUrl ?? '').trim());
+    if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.origin === 'https://api.cachly.dev') return [];
+    return [`process.env.CACHLY_API_URL ||= '${jsString(u.href.replace(/\/+$/, ''))}';`];
+  } catch {
+    return [];
+  }
+}
+
+/**
  * One project hook script (v5), the same text sdk/mcp writes
  * (ambient-hooks.ts buildHook): bakes in the instance id, then loads the
  * bundle next to it in the same process. There is deliberately NO key
@@ -64,7 +78,7 @@ function jsString(s: string): string {
  * hook payload (which contains the user's prompt) is read from stdin by the
  * bundle — never spliced into source.
  */
-export function buildAmbientHook(event: AmbientHookEvent, instanceId: string): string {
+export function buildAmbientHook(event: AmbientHookEvent, instanceId: string, apiUrl?: string): string {
   return [
     `#!/usr/bin/env node`,
     `// cachly Ambient Recall — ${event} ${AMBIENT_HOOK_VERSION}`,
@@ -73,6 +87,7 @@ export function buildAmbientHook(event: AmbientHookEvent, instanceId: string): s
     `// the agent: every failure path exits 0 with no output (graceful degrade).`,
     `// Runs the hook bundle next to this file (${HOOK_BUENDEL}) in this process.`,
     `process.env.CACHLY_BRAIN_INSTANCE_ID = '${jsString(instanceId)}';`,
+    ...apiZeile(apiUrl),
     `process.env.CACHLY_HOOK_EVENT = '${jsString(event)}';`,
     `process.argv.splice(2, process.argv.length, '${jsString(event)}');`,
     `try {`,
@@ -127,21 +142,24 @@ export function buildAmbientSettingsHooks(paths: AmbientHookPaths): Record<strin
   };
 }
 
-function isAmbientGroup(g: HookMatcherGroup, currentPaths: Set<string>): boolean {
-  const hooks = g.hooks ?? [];
+/** Gehoert dieser eine Hook cachly? */
+function isAmbientHook(h: unknown, currentPaths: Set<string>): boolean {
+  const cmd = String((h as { command?: unknown } | null)?.command ?? '');
   return (
-    hooks.length > 0 &&
-    hooks.every((h) => {
-      const cmd = h.command ?? '';
-      // Matches v1/v2 entries (bare script path), v3 entries (`node "<path>"`),
-      // and marker-less test/custom paths passed as the current fragment.
-      return (
-        cmd.includes(AMBIENT_SCRIPT_MARKER) ||
-        currentPaths.has(cmd) ||
-        [...currentPaths].some((p) => cmd.includes(`"${p}"`))
-      );
-    })
+    cmd.replace(/\\/g, '/').includes(AMBIENT_SCRIPT_MARKER) ||
+    currentPaths.has(cmd) ||
+    [...currentPaths].some((p) => cmd.includes(`"${p}"`))
   );
+}
+
+/** Gruppen ohne unsere Hooks. Fremde bleiben, auch wenn sie in UNSERER Gruppe stehen. */
+function ohneEigene(gruppen: HookMatcherGroup[], currentPaths: Set<string>): HookMatcherGroup[] {
+  return gruppen.flatMap((g) => {
+    if (!Array.isArray(g?.hooks)) return [g];
+    const rest = g.hooks.filter((h) => !isAmbientHook(h, currentPaths));
+    if (rest.length === g.hooks.length) return [g];
+    return rest.length ? [{ ...g, hooks: rest }] : [];
+  });
 }
 
 /**
@@ -159,9 +177,9 @@ export function mergeAmbientSettings(
   const currentPaths = new Set(Object.values(paths));
 
   for (const [event, ourGroups] of Object.entries(fragment)) {
-    const foreign = (Array.isArray(hooks[event]) ? hooks[event] : []).filter(
-      (g) => !isAmbientGroup(g, currentPaths),
-    );
+    const alt: unknown = hooks[event] ?? [];
+    if (!Array.isArray(alt)) throw new Error(`"hooks.${event}" is not a list`);
+    const foreign = ohneEigene(alt as HookMatcherGroup[], currentPaths);
     hooks[event] = [...foreign, ...ourGroups];
   }
   const changed = JSON.stringify(next) !== JSON.stringify(existing);

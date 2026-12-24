@@ -202,30 +202,22 @@ export function buildClsPostCommitHook(instanceId: string): string {
  * OUTSIDE string literals, then hands the result to JSON.parse.
  */
 export function parseJsonc(text: string): Record<string, unknown> {
-  let out = '';
-  let inStr = false;
-  let i = 0;
-  while (i < text.length) {
-    const c = text[i];
-    const n = text[i + 1];
-    if (inStr) {
-      out += c;
-      if (c === '\\') { out += n ?? ''; i += 2; continue; }
-      if (c === '"') { inStr = false; }
-      i++;
-      continue;
-    }
-    if (c === '"') { inStr = true; out += c; i++; continue; }
-    if (c === '/' && n === '/') { while (i < text.length && text[i] !== '\n') i++; continue; }
-    if (c === '/' && n === '*') {
-      i += 2;
-      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++;
-      i += 2;
-      continue;
-    }
-    out += c;
-    i++;
-  }
-  out = out.replace(/,(\s*[}\]])/g, '$1'); // drop trailing commas
+  const { ohne } = ohneKommentare(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  // Kommas am Ende weg, aber nie innerhalb einer Zeichenkette ("Bash(echo [x,])").
+  const out = ohne.replace(/("(?:[^"\\]|\\.)*")|,(?=\s*[}\]])/g, (_, s?: string) => s ?? '');
   return JSON.parse(out) as Record<string, unknown>;
+}
+
+/** Stehen Kommentare in der Datei? Umschreiben mit JSON.stringify wuerde sie loeschen. */
+export function hatKommentare(text: string): boolean {
+  return ohneKommentare(text).gefunden;
+}
+
+function ohneKommentare(text: string): { ohne: string; gefunden: boolean } {
+  let gefunden = false;
+  const ohne = text.replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g, (_, s?: string) => {
+    if (s === undefined) gefunden = true;
+    return s ?? '';
+  });
+  return { ohne, gefunden };
 }

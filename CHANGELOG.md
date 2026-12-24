@@ -2,6 +2,16 @@
 
 ---
 
+## [Unreleased]
+
+- **Fix: offline lessons arrive exactly once.** When a trial Brain was replaced while the queue was being sent, lessons could arrive twice. A lesson saved during sending could get lost.
+- **Fix: your files stay as you wrote them.** `.claude/settings.json` with comments is no longer rewritten without them, and text such as `"Bash(echo [x,])"` keeps its comma. Files with a byte order mark are read instead of being reported as broken.
+- **Fix: no double hooks** when you added your own hook to the cachly group in `.claude/settings.json`.
+- **Fix: your own start command, `env` and fields on the cachly entry in `.mcp.json` stay.**
+- **Security fix, self-hosted servers**: the hooks now talk to your server (`cachly.apiUrl`) instead of `api.cachly.dev`.
+
+---
+
 ## [0.14.6] - 2026-12-14
 
 - **Saving after your access ended is no longer called "offline":** the lesson stays on your computer, the message says that reading still works, and one click links your account or signs you in. Before, it read "queued offline, will retry automatically" and never worked.

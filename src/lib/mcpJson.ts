@@ -61,6 +61,24 @@ export function hatCachlyMcpEintrag(text: string | undefined): boolean {
 }
 
 /**
+ * Eigene Felder, eigenes env und ein eigener Startbefehl (unter Windows `cmd /c npx …`)
+ * bleiben, wie bei `init`. Nur ein Schluessel im Klartext verschwindet.
+ */
+function mischeEintrag(alt: unknown, neu: McpJsonEintrag): Record<string, unknown> {
+  if (!istObjekt(alt)) return { ...neu };
+  const env = istObjekt(alt.env) ? { ...alt.env } : {};
+  for (const name of SCHLUESSEL_VARIABLEN) if (istEchterSchluessel(env[name])) delete env[name];
+  const args = Array.isArray(alt.args) ? alt.args : [];
+  const paket = args.findIndex((a) => typeof a === 'string' && /^@cachly-dev\/mcp-server(@|$)/.test(a));
+  const starter = typeof alt.command === 'string' && alt.command.trim() && paket >= 0
+    ? { command: alt.command, args: [...args.slice(0, paket), neu.args[neu.args.length - 1]] }
+    : { command: neu.command, args: neu.args };
+  // `url` und `headers` eines alten Remote-Eintrags gehen: neben `command` waeren sie ungueltig.
+  const { url: _u, serverUrl: _s, httpUrl: _h, headers: _k, type, ...eigene } = alt;
+  return { ...eigene, ...(type === 'stdio' ? { type } : {}), ...starter, env: { ...env, ...neu.env } };
+}
+
+/**
  * Setzt den cachly-Eintrag in den Text einer `.mcp.json` und laesst alle
  * anderen Server und Felder stehen. Fehlt die Datei oder ist sie leer, beginnt
  * eine neue. Laesst sie sich nicht lesen, kommt undefined zurueck.
@@ -79,8 +97,9 @@ export function fuegeInMcpJsonEin(vorhanden: string | undefined, apiUrl: string,
       return undefined;
     }
   }
-  if (!istObjekt(daten.mcpServers)) daten.mcpServers = {};
-  daten.mcpServers[SERVER_NAME] = cachlyMcpEintrag(apiUrl, instanceId);
+  if (daten.mcpServers != null && !istObjekt(daten.mcpServers)) return undefined;
+  const servers = (daten.mcpServers ??= {});
+  servers[SERVER_NAME] = mischeEintrag(servers[SERVER_NAME], cachlyMcpEintrag(apiUrl, instanceId));
   return JSON.stringify(daten, null, 2);
 }
 

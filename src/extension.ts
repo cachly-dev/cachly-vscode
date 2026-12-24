@@ -176,21 +176,62 @@ function enqueueOfflineLesson(lesson: OfflineLesson): void {
   void extensionContext.globalState.update(OFFLINE_QUEUE_KEY, queue);
 }
 
-export async function flushOfflineQueue(): Promise<number> {
-  if (!extensionContext) return 0;
-  const queue = extensionContext.globalState.get<OfflineLesson[]>(OFFLINE_QUEUE_KEY, []);
-  if (queue.length === 0) return 0;
+/** Der laufende Durchlauf; wer waehrenddessen ruft, haengt sich an (nie zwei zugleich). */
+let flushLaeuft: Promise<number> | undefined;
+let flushAngefragt = false;
 
+/**
+ * Schickt die Warteschlange ab. Es laeuft immer nur ein Durchlauf. Wechselt waehrenddessen
+ * Schluessel oder Brain (neues Brain nach 404, Anmeldung), folgt mit den neuen Angaben ein
+ * weiterer, sonst laege der Rest bis zum naechsten 5-Minuten-Takt.
+ */
+export function flushOfflineQueue(): Promise<number> {
+  flushAngefragt = true;
+  if (!flushLaeuft) flushLaeuft = flushSchleife();
+  return flushLaeuft;
+}
+
+async function flushSchleife(): Promise<number> {
+  let synced = 0;
+  let zuletzt: string | undefined;
+  try {
+    do {
+      flushAngefragt = false;
+      const zugang = await flushZugang();
+      const kennung = zugang ? JSON.stringify(zugang) : undefined;
+      if (zugang && kennung !== zuletzt) {
+        zuletzt = kennung;
+        synced += await flushDurchlauf(zugang);
+        flushAngefragt = true; // einmal nachsehen, ob der Zugang noch derselbe ist
+      }
+    } while (flushAngefragt);
+    return synced;
+  } finally {
+    flushLaeuft = undefined;
+  }
+}
+
+interface FlushZugang { apiKey: string; instanceId: string; baseUrl: string }
+
+/** Undefined: nichts zu senden oder kein gueltiger Zugang. */
+async function flushZugang(): Promise<FlushZugang | undefined> {
   const config = vscode.workspace.getConfiguration('cachly');
   const apiKey = config.get<string>('apiKey', '');
   const instanceId = await getEffectiveInstanceId();
   const baseUrl = apiBaseUrl(config);
-  if (!isValidApiKey(apiKey) || !instanceId) return 0;
+  if (!extensionContext || !isValidApiKey(apiKey) || !instanceId) return undefined;
+  if (extensionContext.globalState.get<OfflineLesson[]>(OFFLINE_QUEUE_KEY, []).length === 0) return undefined;
+  return { apiKey, instanceId, baseUrl };
+}
+
+async function flushDurchlauf({ apiKey, instanceId, baseUrl }: FlushZugang): Promise<number> {
+  // Kopie: enqueueOfflineLesson haengt an dasselbe Array an, waehrend hier gesendet wird.
+  const queue = [...extensionContext.globalState.get<OfflineLesson[]>(OFFLINE_QUEUE_KEY, [])];
 
   let synced = 0;
   let brainWeg = false;
   let weggrund: string | undefined;
-  const failed: OfflineLesson[] = [];
+  const erledigt: string[] = [];
   const abweisungen: string[] = [];
   for (const lesson of queue) {
     try {
@@ -199,16 +240,15 @@ export async function flushOfflineQueue(): Promise<number> {
         source: lesson.source + '-offline-sync',
       });
       synced++;
+      erledigt.push(JSON.stringify(lesson));
       schreibenGesperrt = false;
     } catch (e) {
       // 409: endgueltige Absage der API (Team-Thema, fremdes Ergebnis). Die Lektion verlaesst die
       // Warteschlange; der Nutzer liest den Text einmal (unten).
-      if (istLektionAbgelehnt(e)) { abweisungen.push(abweisungText(e)); continue; }
-      failed.push(lesson);
+      if (istLektionAbgelehnt(e)) { abweisungen.push(abweisungText(e)); erledigt.push(JSON.stringify(lesson)); continue; }
       // vscode-4: Schluessel/Brain abgelehnt: die uebrigen nicht ebenfalls abschicken.
       // Alle Lektionen bleiben in der Warteschlange, bis ein gueltiger Schluessel da ist.
       if (istAbgelehnt(e)) {
-        failed.push(...queue.slice(queue.indexOf(lesson) + 1));
         log('offline queue: key or Brain rejected by server, flush stopped', (e as HttpError).status);
         if (istNurLesen(e)) schreibenGesperrt = true;
         brainWeg = (e as HttpError).status === 404;
@@ -218,12 +258,23 @@ export async function flushOfflineQueue(): Promise<number> {
     }
   }
 
-  await extensionContext.globalState.update(OFFLINE_QUEUE_KEY, failed);
+  // Nur das Erledigte herausnehmen. Den alten Stand zurueckzuschreiben verlor Lektionen, die
+  // waehrend des Sendens dazukamen. Vergleich ueber den Inhalt: VS Code legt beim Speichern
+  // Kopien ab, dieselbe Lektion ist danach ein anderes Objekt.
+  if (erledigt.length > 0) {
+    const rest = extensionContext.globalState.get<OfflineLesson[]>(OFFLINE_QUEUE_KEY, []).filter((l) => {
+      const i = erledigt.indexOf(JSON.stringify(l));
+      if (i < 0) return true;
+      erledigt.splice(i, 1);
+      return false;
+    });
+    await extensionContext.globalState.update(OFFLINE_QUEUE_KEY, rest);
+  }
   if (abweisungen.length > 0) {
     void vscode.window.showWarningMessage(`🧠 cachly did not store ${abweisungen.length === 1 ? 'a queued lesson' : `${abweisungen.length} queued lessons`}: ${[...new Set(abweisungen)].join(' ')}`);
   }
-  // Erst NACH dem Speichern der Warteschlange: behandleBrainWeg schickt sie bei Erfolg selbst
-  // noch einmal ab, und ein spaeteres Schreiben von `failed` wuerde sie doppelt hinterlassen.
+  // Erst NACH dem Speichern der Warteschlange. Den Durchlauf ins neue Brain startet flushSchleife,
+  // weil sich die Kennung geaendert hat.
   if (brainWeg) await behandleBrainWeg(baseUrl, apiKey, instanceId, '', weggrund);
   return synced;
 }
@@ -3285,10 +3336,10 @@ export async function writeWorkspaceFiles(baseUrl: string, apiKey: string, insta
   // users who also run Claude Code in this workspace. Mirrors the MCP `init`
   // so recall/briefing/auto-learn happen automatically, no manual calls.
   // Dieselben Skripte und dasselbe Buendel wie `setup`; kein Schluessel darin.
-  await installiereAmbientHooks(targetRoot, instanceId, buendelPfad(), log);
+  await installiereAmbientHooks(targetRoot, instanceId, buendelPfad(), log, baseUrl);
 
   // .github/hooks: dieselbe Einblendung fuer GitHub Copilot (lib/projektHooks.ts).
-  await installiereCopilotHooks(targetRoot, instanceId, buendelPfad(), log);
+  await installiereCopilotHooks(targetRoot, instanceId, buendelPfad(), log, baseUrl);
 
   // CI scaffold — auto-detect GitHub vs GitLab from the origin remote and write
   // the matching config (GitHub Action workflow or GitLab include). Idempotent.

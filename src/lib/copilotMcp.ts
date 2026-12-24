@@ -153,7 +153,7 @@ export function fuegeCachlyEin(vorhanden: string | undefined, eintrag: VsCodeStd
   }
   let daten: unknown;
   try {
-    daten = JSON.parse(vorhanden);
+    daten = JSON.parse(vorhanden.replace(/^\uFEFF/, ''));
   } catch {
     // VS Code liest die Datei als JSONC. Kommentare wuerde unser Umschreiben
     // loeschen — also lassen wir sie stehen und sagen es.
