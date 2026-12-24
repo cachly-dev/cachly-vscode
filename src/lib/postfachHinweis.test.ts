@@ -40,6 +40,7 @@ const nachricht = (id: string, extra: Partial<PostfachNachricht> = {}): Postfach
 
 describe('Handkopien aus sdk/mcp bleiben wortgleich', () => {
   const rahmen = lies(['..', '..', '..', 'mcp', 'src', 'einblendung-rahmen.ts']);
+  const klartext = lies(['..', '..', '..', 'mcp', 'src', 'klartext.ts']);
   const eigen = lies(['postfachHinweis.ts']);
 
   it('POSTFACH_HINWEIS wie in sdk/mcp/src/postfach.ts', () => {
@@ -50,9 +51,10 @@ describe('Handkopien aus sdk/mcp bleiben wortgleich', () => {
     expect(RAHMEN_ETIKETT).toBe(konstante(rahmen, 'RAHMEN_ETIKETT'));
   });
 
-  it('GEFAEHRLICHE_ETIKETTEN, BREITE_FORMEN, UNSICHTBARE_ZEICHEN und STEUERZEICHEN wie in einblendung-rahmen.ts', () => {
+  it('GEFAEHRLICHE_ETIKETTEN, BREITE_FORMEN, UNSICHTBARE_ZEICHEN und STEUERZEICHEN wie in einblendung-rahmen.ts und klartext.ts', () => {
     for (const name of ['GEFAEHRLICHE_ETIKETTEN', 'BREITE_FORMEN', 'UNSICHTBARE_ZEICHEN', 'STEUERZEICHEN']) {
-      expect(regexQuelle(eigen, name), name).toBe(regexQuelle(rahmen, name));
+      const quelle = name === 'GEFAEHRLICHE_ETIKETTEN' ? rahmen : klartext;
+      expect(regexQuelle(eigen, name), name).toBe(regexQuelle(quelle, name));
     }
   });
 });
