@@ -10,6 +10,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { ersetzeDatei } from './dateiErsetzen';
 import { buildClsPostCommitHook, CLS_HOOK_VERSION, hatKommentare, parseJsonc } from './config';
 import {
   apiZeile,
@@ -48,7 +49,7 @@ export async function installiereClsHook(root: string, instanceId: string, log: 
     try { vorhanden = await fs.promises.readFile(hookPath, 'utf8'); } catch { /* noch keiner */ }
 
     if (!vorhanden) {
-      await fs.promises.writeFile(hookPath, hookScript + '\n', 'utf8');
+      await ersetzeDatei(hookPath, hookScript + '\n');
       try { await fs.promises.chmod(hookPath, 0o755); } catch { /* Windows */ }
       log('Installed CLS hook at .git/hooks/post-commit');
       return;
@@ -59,12 +60,12 @@ export async function installiereClsHook(root: string, instanceId: string, log: 
     }
     if (CLS_BLOCK.test(vorhanden)) {
       const ersetzt = vorhanden.replace(CLS_BLOCK, hookScript);
-      await fs.promises.writeFile(hookPath, ersetzt.endsWith('\n') ? ersetzt : ersetzt + '\n', 'utf8');
+      await ersetzeDatei(hookPath, ersetzt.endsWith('\n') ? ersetzt : ersetzt + '\n');
       try { await fs.promises.chmod(hookPath, 0o755); } catch { /* Windows */ }
       log('Upgraded CLS hook in .git/hooks/post-commit');
       return;
     }
-    await fs.promises.writeFile(hookPath, vorhanden.trimEnd() + '\n\n' + hookScript + '\n', 'utf8');
+    await ersetzeDatei(hookPath, vorhanden.trimEnd() + '\n\n' + hookScript + '\n');
     log('Appended CLS hook to existing .git/hooks/post-commit');
   } catch (e) {
     log('CLS hook install skipped (non-critical)', (e as Error).message);
@@ -105,7 +106,7 @@ export async function installiereAmbientHooks(
     try { altBuendel = await fs.promises.readFile(buendelPfad, 'utf8'); } catch { /* neu */ }
     // Das Buendel zuerst: ein Skript, das schon laeuft, darf es nie halb geschrieben vorfinden.
     if (altBuendel !== buendel) {
-      await fs.promises.writeFile(buendelPfad, buendel, 'utf8');
+      await ersetzeDatei(buendelPfad, buendel);
       geschrieben = true;
     }
 
@@ -126,7 +127,7 @@ export async function installiereAmbientHooks(
       const bisher = /^process\.env\.CACHLY_API_URL \|\|= '([^'\\\n]+)';$/m.exec(prev)?.[1];
       const script = buildAmbientHook(event, instanceId, apiUrl ?? bisher) + '\n';
       if (prev !== script) {
-        await fs.promises.writeFile(p, script, 'utf8');
+        await ersetzeDatei(p, script);
         try { await fs.promises.chmod(p, 0o755); } catch { /* Windows */ }
         geschrieben = true;
       }
@@ -152,7 +153,7 @@ export async function installiereAmbientHooks(
     if (lesbar) {
       const { settings, changed } = mergeAmbientSettings(existing, paths);
       if (changed) {
-        await fs.promises.writeFile(settingsPath, JSON.stringify(settings, null, 2) + '\n', 'utf8');
+        await ersetzeDatei(settingsPath, JSON.stringify(settings, null, 2) + '\n');
         geschrieben = true;
       }
     }
@@ -223,7 +224,7 @@ export async function installiereCopilotHooks(
       let alt = '';
       try { alt = await fs.promises.readFile(ziel, 'utf8'); } catch { /* neu */ }
       if (alt === inhalt) return;
-      await fs.promises.writeFile(ziel, inhalt, 'utf8');
+      await ersetzeDatei(ziel, inhalt);
       geschrieben = true;
     };
     await schreibe(path.join(hookDir, HOOK_BUENDEL), buendel);
@@ -270,13 +271,10 @@ export async function frischeBuendelAuf(ordner: string[], buendelQuelle: string,
       continue; // kein Buendel im Projekt: nichts anlegen
     }
     if (alt === neu) continue;
-    const zwischen = `${ziel}.${process.pid}.neu`;
     try {
-      await fs.promises.writeFile(zwischen, neu, 'utf8');
-      await fs.promises.rename(zwischen, ziel);
+      await ersetzeDatei(ziel, neu);
       geschrieben.push(ziel);
     } catch (e) {
-      await fs.promises.rm(zwischen, { force: true }).catch(() => undefined);
       log('Hook bundle refresh failed (non-critical)', ziel, (e as Error).message);
     }
   }

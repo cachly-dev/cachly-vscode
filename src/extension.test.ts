@@ -419,7 +419,7 @@ describe('Schreibwege der Erweiterung (writeWorkspaceFiles)', () => {
     expect(skript).toContain("await import('./cachly-ambient-einblendung.mjs');");
     expect(skript).not.toContain('npx');
     const git = fs.readFileSync(path.join(root, '.git', 'hooks', 'post-commit'), 'utf8');
-    expect(git).toContain('Continuous Learning Stream v4');
+    expect(git).toContain('Continuous Learning Stream v5');
     expect(git).not.toContain('CACHLY_JWT');
     // settings.json projektbezogen (04.11.2026): kein Pfad dieses Rechners, die Datei wird oft eingecheckt.
     const settings = fs.readFileSync(path.join(root, '.claude', 'settings.json'), 'utf8');

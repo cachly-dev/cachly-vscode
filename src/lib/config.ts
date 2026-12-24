@@ -144,15 +144,17 @@ export function instanceUrl(baseUrl: string, instanceId: string): string {
  * ist npx aber npx.cmd, Node meldet ENOENT, und `catch{}` schluckte es. Unter
  * Windows kam kein Commit im Brain an. v4 startet npm's npx-cli.js mit dem
  * laufenden node selbst (Begruendung und Messung: sdk/mcp/src/cls-hook.ts).
+ *
+ * v5 (24.12.2026): Pfade roh (Umlaute) und je Zeile einer; siehe dort.
  */
-export const CLS_HOOK_VERSION = 'v4';
+export const CLS_HOOK_VERSION = 'v5';
 
 export const CLS_NODE_PROGRAM =
   "try{" +
   "var cp=require('child_process'),pa=require('path'),fs=require('fs');" +
   "var p={instance_id:process.env.CACHLY_BRAIN_INSTANCE_ID,source:'git_commit'," +
-  "payload:{message:process.env.CLS_MSG||'',sha:process.env.CLS_SHA||''," +
-  "files:(process.env.CLS_FILES||'').split(',').filter(Boolean)}};" +
+  "payload:{message:Array.from(process.env.CLS_MSG||'').slice(0,200).join(''),sha:process.env.CLS_SHA||''," +
+  "files:(process.env.CLS_FILES||'').split(String.fromCharCode(10)).filter(Boolean)}};" +
   "var a=['-y','@cachly-dev/mcp-server@latest','cls-ingest',JSON.stringify(p)];" +
   "var o={stdio:'ignore',timeout:30000};" +
   "var d=pa.dirname(process.execPath);" +
@@ -184,8 +186,8 @@ export function buildClsPostCommitHook(instanceId: string): string {
     `# Runs silently on every commit to keep your brain up to date.`,
     `export CACHLY_BRAIN_INSTANCE_ID="${instanceId}"`,
     `CLS_SHA=$(git rev-parse HEAD 2>/dev/null || echo "")`,
-    `CLS_MSG=$(git log -1 --pretty=%B 2>/dev/null | head -1 | cut -c1-200)`,
-    `CLS_FILES=$(git diff-tree --no-commit-id -r --name-only HEAD 2>/dev/null | tr '\\n' ',' | sed 's/,$//')`,
+    `CLS_MSG=$(git log -1 --pretty=%B 2>/dev/null | head -1 | cut -c1-1000)`,
+    `CLS_FILES=$(git -c core.quotePath=false diff-tree --no-commit-id -r --name-only HEAD 2>/dev/null | head -n 300)`,
     `export CLS_SHA CLS_MSG CLS_FILES`,
     `node -e "${nodeProgram}" 2>/dev/null &`,
     `exit 0`,

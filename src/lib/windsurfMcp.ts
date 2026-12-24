@@ -11,8 +11,9 @@
 // nie ein Schluessel. Den liest der Server aus ~/.cachly/credentials.json.
 
 import { existsSync } from 'node:fs';
-import { chmod, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { ersetzeDatei } from './dateiErsetzen';
 import { fuegeInMcpJsonEin, hatCachlyMcpEintrag } from './mcpJson';
 
 export type WindsurfErgebnis = 'geschrieben' | 'schon-da' | 'kaputt' | 'kein-windsurf' | 'fehler';
@@ -31,24 +32,6 @@ export function bindeWindsurfAn(heim: string, apiUrl: string, instanceId: string
   const lauf = kette.then(() => anbinden(heim, apiUrl, instanceId));
   kette = lauf.catch(() => undefined);
   return lauf;
-}
-
-/**
- * In einem Zug ersetzen: bricht das Schreiben ab, bleibt die alte Datei ganz.
- * Verlinkte Dateien bleiben verlinkt, die Rechte bleiben (andere Server in der
- * Datei koennen Schluessel tragen).
- */
-async function ersetzeDatei(pfad: string, inhalt: string, gibtEs: boolean): Promise<void> {
-  const ziel = gibtEs ? await realpath(pfad) : pfad;
-  const modus = gibtEs ? (await stat(ziel)).mode & 0o777 : undefined;
-  const tmp = `${ziel}.cachly-tmp-${process.pid}`;
-  try {
-    await writeFile(tmp, inhalt, 'utf8');
-    if (modus !== undefined) await chmod(tmp, modus);
-    await rename(tmp, ziel);
-  } finally {
-    await rm(tmp, { force: true });
-  }
 }
 
 async function anbinden(heim: string, apiUrl: string, instanceId: string): Promise<WindsurfErgebnis> {
@@ -75,7 +58,7 @@ async function anbinden(heim: string, apiUrl: string, instanceId: string): Promi
     }
     const neu = fuegeInMcpJsonEin(roh, apiUrl, instanceId);
     if (neu === undefined) return 'kaputt';
-    await ersetzeDatei(pfad, neu + '\n', roh !== undefined);
+    await ersetzeDatei(pfad, neu + '\n');
     vonUns.add(pfad);
     return 'geschrieben';
   } catch {

@@ -26,6 +26,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { ersetzeDatei } from './dateiErsetzen';
 import { AMBIENT_SCRIPT_NAMES } from './ambient';
 import { installiereAmbientHooks, installiereClsHook } from './projektHooks';
 import { entferneSchluesselAusMcpJson } from './mcpJson';
@@ -199,7 +200,7 @@ export async function bereinigeAltbestand(e: AltbestandEingabe): Promise<Altbest
       for (const f of funde) {
         const ziel = path.join(ordner, f.datei);
         if (f.neuerText !== undefined) {
-          await fs.promises.writeFile(ziel, f.neuerText, 'utf8');
+          await ersetzeDatei(ziel, f.neuerText);
           ergebnis.bereinigt.push(ziel);
         }
       }
@@ -220,7 +221,7 @@ export async function bereinigeAltbestand(e: AltbestandEingabe): Promise<Altbest
         const text = await liesOderNichts(ziel);
         if (text !== undefined && schluesselImGitHook(text).schluessel) {
           const ohne = text.replace(/# cachly CLS[\s\S]*?\nexit 0\n?/, (block) => block.replace(/^export CACHLY_JWT="[^"\n]*"\r?\n/m, ''));
-          await fs.promises.writeFile(ziel, ohne, 'utf8');
+          await ersetzeDatei(ziel, ohne);
         }
         ergebnis.bereinigt.push(ziel);
       }
@@ -253,6 +254,6 @@ async function bereinigeHookSkripte(
     const text = await liesOderNichts(ziel);
     if (text === undefined || !schluesselImHookSkript(text).schluessel) continue;
     const ohne = text.replace(/^process\.env\.CACHLY_JWT\s*=\s*'(?:\\.|[^'\\])*';?\r?\n?/m, '');
-    await fs.promises.writeFile(ziel, ohne, 'utf8');
+    await ersetzeDatei(ziel, ohne);
   }
 }

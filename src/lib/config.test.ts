@@ -220,7 +220,7 @@ describe('buildClsPostCommitHook', () => {
   });
 
   it('embeds no API key (v3): a key in .git/hooks/post-commit is a key in the project folder', () => {
-    expect(CLS_HOOK_VERSION).toBe('v4');
+    expect(CLS_HOOK_VERSION).toBe('v5');
     expect(buildClsPostCommitHook('i')).not.toContain('CACHLY_JWT');
     // A caller still passing the old second argument must not get a key written.
     expect((buildClsPostCommitHook as (i: string, k?: string) => string)('i', 'cky_live_x')).not.toContain('cky_live_x');
