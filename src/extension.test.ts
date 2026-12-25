@@ -70,6 +70,8 @@ let lernenNurLesen402 = false;
 let instantTrialAbgelehnt = false;
 /** 24.12.2026: haelt die Antwort auf POST /instances/<INSTANZ>/learn zurueck, bis der Test sie freigibt. */
 let lernenHaelt: Promise<void> | undefined;
+/** Ebenso fuer POST /instances/auto. */
+let autoHaelt: Promise<void> | undefined;
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -80,6 +82,7 @@ beforeAll(async () => {
     req.on('end', async () => {
       eintrag.body = Buffer.concat(teile).toString('utf8');
       if (lernenHaelt && req.method === 'POST' && req.url === `/api/v1/instances/${INSTANZ}/learn`) await lernenHaelt;
+      if (autoHaelt && req.url === '/api/v1/instances/auto') await autoHaelt;
       res.setHeader('Content-Type', 'application/json');
       if (instantTrialAbgelehnt && req.method === 'POST' && req.url === '/auth/instant-trial') {
         res.statusCode = 403;
@@ -148,6 +151,7 @@ beforeEach(() => {
   lernenNurLesen402 = false;
   instantTrialAbgelehnt = false;
   lernenHaelt = undefined;
+  autoHaelt = undefined;
   heim = tmp('heim');
   (globalThis as { __CACHLY_TEST_HOME?: string }).__CACHLY_TEST_HOME = heim;
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
@@ -849,8 +853,11 @@ describe('Brain geloescht (404), Schluessel gilt noch', () => {
     const { fake, ext, ctx } = await aufbau(TRIAL_KEY);
     let freigeben!: () => void;
     lernenHaelt = new Promise<void>((r) => { freigeben = r; });
+    let anlegen!: () => void; // das neue Brain gibt es erst, wenn der Start-Durchlauf haengt
+    autoHaelt = new Promise<void>((r) => { anlegen = r; });
     ext.activate(ctx as never);
     await warteBis(() => lernAufrufe(INSTANZ).length === 1, 'Start-Durchlauf haengt an der alten Kennung');
+    anlegen();
     await warteBis(() => fake.zustand.meldungen.some((m) => ERSATZ_INFO.test(m.text)), 'neues Brain angelegt');
     for (let i = 0; i < 20; i++) { await vi.advanceTimersByTimeAsync(50); await new Promise((r) => setImmediate(r)); }
     freigeben();
@@ -861,6 +868,33 @@ describe('Brain geloescht (404), Schluessel gilt noch', () => {
     expect(warteschlange(ctx)).toBe(0);
     expect(lernAufrufe(NEUE_INSTANZ).map((a) => JSON.parse(a.body!).topic)).toEqual(['t1', 't2']); // jede genau einmal
     expect(autoAufrufe().length).toBe(1);
+    ext.deactivate();
+  });
+
+  // 24.12.2026 (rot in PR #2028, auf langsamem Runner): Der Start schrieb die Projektdateien noch mit der
+  // alten Kennung, waehrend das Brain ersetzt wurde. Als Letzter fertig, trug er das geloeschte Brain wieder ein.
+  it('zwei Schreiber zugleich: im Projekt steht am Ende die neue Kennung', async () => {
+    // Fester Schluessel und leere Warteschlange: sonst ersetzt schon der Start das Brain, bis in den naechsten Test.
+    const { root, fake, ext, ctx } = await aufbau(LIVE_KEY);
+    await ctx.globalState.update('cachly.offlineLessonQueue', []);
+    ext.activate(ctx as never);
+    const schreibe = fake.workspace.fs.writeFile;
+    fake.workspace.fs.writeFile = async (uri, inhalt) => {
+      // Der erste Schreiber ist der langsame.
+      if (Buffer.from(inhalt).includes(INSTANZ)) for (let i = 0; i < 300; i++) await new Promise((r) => setImmediate(r));
+      return schreibe(uri, inhalt);
+    };
+    try {
+      await Promise.all([
+        ext.writeWorkspaceFiles(attrappeUrl, LIVE_KEY, INSTANZ),
+        ext.writeWorkspaceFiles(attrappeUrl, LIVE_KEY, NEUE_INSTANZ),
+      ]);
+    } finally { fake.workspace.fs.writeFile = schreibe; }
+    for (const datei of ['.vscode/settings.json', '.mcp.json', 'CLAUDE.md']) {
+      const text = fs.readFileSync(path.join(root, datei), 'utf8');
+      expect(text, datei).toContain(NEUE_INSTANZ);
+      expect(text, datei).not.toContain(INSTANZ);
+    }
     ext.deactivate();
   });
 

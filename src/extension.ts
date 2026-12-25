@@ -2095,7 +2095,8 @@ function validInstanceIdOrEmpty(raw: unknown): string {
 async function getEffectiveInstanceId(): Promise<string> {
   const config = vscode.workspace.getConfiguration('cachly');
   const globalId = validInstanceIdOrEmpty(config.get<string>('instanceId', ''));
-  const remember = (id: string): string => {
+  const remember = (gelesen: string): string => {
+    const id = ersetzteKennungen.get(gelesen) ?? gelesen; // die Datei kann noch das geloeschte Brain nennen
     if (id) lastResolvedInstanceId = id;
     return id;
   };
@@ -2845,6 +2846,7 @@ async function behandleBrainWeg(
 
 /** Neue Instanz dort eintragen, wo die alte stand. credentials.json nur, wenn dort genau die alte stand. */
 async function ersetzeGespeicherteInstanz(baseUrl: string, apiKey: string, alteId: string, neueId: string): Promise<void> {
+  ersetzteKennungen.set(alteId, neueId);
   const config = vscode.workspace.getConfiguration('cachly');
   const stufen = config.inspect<string>('instanceId');
   let gesetzt = false;
@@ -3149,13 +3151,27 @@ async function writeFileContent(filePath: string, content: string): Promise<void
   await vscode.workspace.fs.writeFile(vscode.Uri.file(filePath), Buffer.from(content, 'utf8'));
 }
 
+/** Ersetzte Brain-Kennungen dieser Sitzung, alt -> neu. */
+const ersetzteKennungen = new Map<string, string>();
+let projektdateienLaufen: Promise<unknown> = Promise.resolve();
+
 /**
  * Write .mcp.json, .github/copilot-instructions.md, and .vscode/settings.json
  * for the current workspace / git-root. Idempotent — safe to call multiple times.
  * Called from silentAutoSetup (background), finishSetup (manual wizard), and
  * checkMcpSetupAndNudge (catch-all safety net).
+ *
+ * Immer nur ein Durchlauf zugleich (24.12.2026): Beim Start schrieb einer noch die alte Kennung, waehrend das
+ * geloeschte Brain ersetzt wurde. Wurde er zuletzt fertig, blieb das Projekt am geloeschten Brain haengen.
  */
-export async function writeWorkspaceFiles(baseUrl: string, apiKey: string, instanceId: string): Promise<CopilotAnbindung | undefined> {
+export function writeWorkspaceFiles(baseUrl: string, apiKey: string, instanceId: string): Promise<CopilotAnbindung | undefined> {
+  const lauf = projektdateienLaufen.then(() =>
+    schreibeProjektdateien(baseUrl, apiKey, ersetzteKennungen.get(instanceId) ?? instanceId));
+  projektdateienLaufen = lauf.catch(() => undefined);
+  return lauf;
+}
+
+async function schreibeProjektdateien(baseUrl: string, apiKey: string, instanceId: string): Promise<CopilotAnbindung | undefined> {
   if (!INSTANZ_ID_MUSTER.test(instanceId)) {
     log('writeWorkspaceFiles: rejected invalid instanceId');
     return { weg: 'kein-ordner' };
