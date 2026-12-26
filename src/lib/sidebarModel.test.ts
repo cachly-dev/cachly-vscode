@@ -53,6 +53,9 @@ describe('sidebarModel', () => {
   it('builds 1-command team join snippet using instanceId', () => {
     expect(buildTeamJoinCommand('abc-123')).toBe('npx -y @cachly-dev/mcp-server@latest join abc-123');
     expect(buildTeamJoinCommand('')).toBe('npx -y @cachly-dev/mcp-server@latest autopilot');
+    // Eigener Server: ohne die Adresse ginge der Schluessel des Kollegen an api.cachly.dev.
+    expect(buildTeamJoinCommand('abc-123', 'https://brain.example.com'))
+      .toBe('npx -y @cachly-dev/mcp-server@latest autopilot --instance-id abc-123 --api-url https://brain.example.com');
   });
 
   it('includes Git import and Invite Teammate in quick actions when connected', () => {

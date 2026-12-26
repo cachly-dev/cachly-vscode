@@ -31,6 +31,10 @@ function frischerZustand() {
   isTrusted: true,
   appName: 'Visual Studio Code',
   ordner: [] as string[],
+  /** Eine geoeffnete `*.code-workspace` (workspace.workspaceFile). */
+  arbeitsbereichDatei: undefined as string | undefined,
+  /** Container, WSL oder SSH (env.remoteName), z. B. 'dev-container'. */
+  remoteName: undefined as string | undefined,
   aktiveDatei: undefined as string | undefined,
   config: { 'cachly.apiUrl': OHNE_GEGENSTELLE } as Record<string, unknown>,
   /** Einstellungen des Arbeitsbereichs (Stufe workspace, `.vscode/settings.json`), Schluessel `abschnitt.name`. */
@@ -48,6 +52,8 @@ function frischerZustand() {
   ausgefuehrt: [] as Array<{ id: string; args: unknown[] }>,
   vertrauenHoerer: new Set<() => void>(),
   ordnerHoerer: new Set<() => void>(),
+  configHoerer: new Set<(e: { affectsConfiguration(abschnitt: string): boolean }) => void>(),
+  editorHoerer: new Set<(e: { document: { uri: ReturnType<typeof uri>; scheme: string } }) => void>(),
   geoeffnet: [] as string[],
   /** true = der Mensch hat "Cancel" am Fortschritt geklickt (withProgress). */
   fortschrittAbgebrochen: false,
@@ -56,6 +62,8 @@ function frischerZustand() {
   cursorMcp: undefined as
     | { registerServer: (e: unknown) => void; unregisterServer: (n: string) => void }
     | undefined,
+  /** Anbieter von MCP-Servern (vscode.lm); undefined = ein VS Code ohne diese Schnittstelle. */
+  mcpAnbieter: undefined as Array<{ provideMcpServerDefinitions(): unknown[] }> | undefined,
   /** Offene Textdokumente (workspace.textDocuments), z. B. eine CLAUDE.md; siehe textDokument(). */
   dokumente: [] as unknown[],
   /** Diagnosen je Datei (languages.createDiagnosticCollection), Schluessel: uri.toString(). */
@@ -181,6 +189,7 @@ export const workspace = {
       ? zustand.ordner.map((p, index) => ({ uri: uri(p), name: path.basename(p), index }))
       : undefined;
   },
+  get workspaceFile() { return zustand.arbeitsbereichDatei ? uri(zustand.arbeitsbereichDatei) : undefined; },
   onDidChangeWorkspaceFolders(l: () => void) {
     zustand.ordnerHoerer.add(l);
     return entsorgbar(() => zustand.ordnerHoerer.delete(l));
@@ -199,7 +208,10 @@ export const workspace = {
   get textDocuments() { return zustand.dokumente; },
   openTextDocument: async (u: { fsPath: string }) => textDokument(u.fsPath),
   findFiles: async () => [] as unknown[],
-  onDidChangeConfiguration: ereignis(),
+  onDidChangeConfiguration(l: (e: { affectsConfiguration(abschnitt: string): boolean }) => void) {
+    zustand.configHoerer.add(l);
+    return entsorgbar(() => zustand.configHoerer.delete(l));
+  },
   onDidChangeTextDocument: ereignis(),
   onDidOpenTextDocument: ereignis(),
   fs: {
@@ -247,7 +259,10 @@ export const window = {
   get activeTextEditor() {
     return zustand.aktiveDatei ? { document: { uri: uri(zustand.aktiveDatei), scheme: 'file' } } : undefined;
   },
-  onDidChangeActiveTextEditor: ereignis(),
+  onDidChangeActiveTextEditor(l: (e: { document: { uri: ReturnType<typeof uri>; scheme: string } }) => void) {
+    zustand.editorHoerer.add(l);
+    return entsorgbar(() => zustand.editorHoerer.delete(l));
+  },
 };
 
 export const commands = {
@@ -291,8 +306,24 @@ export const cursor = {
   get mcp() { return zustand.cursorMcp; },
 };
 
+export const lm = {
+  get registerMcpServerDefinitionProvider() {
+    const anbieter = zustand.mcpAnbieter;
+    return anbieter && ((_id: string, a: (typeof anbieter)[number]) => { anbieter.push(a); return entsorgbar(); });
+  },
+};
+export class McpHttpServerDefinition {
+  constructor(public label: string, public uri: { toString(): string }, public headers: Record<string, string> = {}, public version?: string) {}
+}
+export class McpStdioServerDefinition {
+  constructor(
+    public label: string, public command: string, public args: string[] = [], public env: Record<string, string> = {}, public version?: string,
+  ) {}
+}
+
 export const env = {
   get appName() { return zustand.appName; },
+  get remoteName() { return zustand.remoteName; },
   get isTelemetryEnabled() { return zustand.telemetrieEditor; },
   onDidChangeTelemetryEnabled(l: (an: boolean) => void) {
     zustand.telemetrieHoerer.add(l);
@@ -314,6 +345,20 @@ export function vertrauenGewaehren(): void {
 export function editorTelemetrie(an: boolean): void {
   zustand.telemetrieEditor = an;
   for (const l of [...zustand.telemetrieHoerer]) l(an);
+}
+
+/** Wie VS Code, wenn der Mensch eine Einstellung aendert; undefined = wieder die Vorgabe. */
+export function einstellen(schluessel: string, wert: unknown): void {
+  if (wert === undefined) delete zustand.config[schluessel];
+  else zustand.config[schluessel] = wert;
+  const affectsConfiguration = (a: string) => schluessel === a || schluessel.startsWith(`${a}.`);
+  for (const l of [...zustand.configHoerer]) l({ affectsConfiguration });
+}
+
+/** Wie VS Code, wenn der Mensch eine Datei oeffnet. */
+export function dateiOeffnen(p: string): void {
+  zustand.aktiveDatei = p;
+  for (const l of [...zustand.editorHoerer]) l({ document: { uri: uri(p), scheme: 'file' } });
 }
 
 /** Wie VS Code, wenn der Mensch einen Ordner oeffnet. */

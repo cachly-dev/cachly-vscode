@@ -2,27 +2,49 @@
 
 ---
 
-## [Unreleased]
+## [0.14.7] - 2026-12-26
 
-- **New view "Cachly · Project Memory" in the sidebar:** it checks your account, the project and memory access with a real test recall, and shows the lessons it found. "Repair connection" fixes the first step that fails. "Use in agent context" puts the lessons into your AI chat; nothing is sent by itself.
+### Security and privacy
+
+- **Usage statistics are off until you turn them on.** The extension used to send usage events without asking, even with telemetry switched off in VS Code. Now it sends them only if telemetry is on in VS Code and you turn on the new setting `cachly.telemetry.enabled`. Turning either one off takes effect at once, and a project cannot turn it on for you. The cachly MCP server and the Claude Code hooks have a switch of their own: the environment variable `CACHLY_NO_TELEMETRY=1`.
+- **If you turn usage events on,** they now also cover the setup offer, the browser sign-in (started, finished, failed and why) and the first recall that found something. No file names, no code.
+- **Self-hosted: your API key, prompts and commits now go only to your server.** With your own address in `cachly.apiUrl`, six parts still used the cachly cloud. All six are fixed:
+  - **The Claude Code and Copilot hooks** sent every prompt and your API key to `api.cachly.dev`.
+  - **The Git hook** sent your API key, the commit message and the file names there at every commit.
+  - **The CI files** sent your API key and the text of the pull request there. They now contain `api-url`.
+  - **Copilot and Cursor** sent your API key to `mcp.cachly.dev`. With your own server, they now start the cachly tools on your computer, and these talk only to your server.
+  - **A typo in the address, or `http://` in your own network,** made the extension use `api.cachly.dev` without a warning. `http://` now works for `localhost` and private networks. If an address cannot work, nothing is sent and the status bar says "check server address".
+  - **An address that only your project names** (in `.vscode/settings.json`, a workspace file or a dev container) has not counted since 0.14.3, and everything went to `api.cachly.dev` without a warning. The extension still does not use it, because a cloned repository could redirect your API key. But now it sends nothing until you decide.
+- **Self-hosted: projects that are already set up are fixed by themselves.** At the next start, the extension puts your address into their hooks, CI files and MCP files and tells you which files it changed. If they are in Git, commit the change. **To be safe, create a new API key on your server:** the old one may have reached the cachly cloud.
+- **Safer inbox messages:** more invisible characters, look-alike brackets and fake system tags are removed or made harmless before a message reaches your chat.
+
+### New
+
+- **New view "Cachly · Project Memory" in the sidebar:** it checks your account, the project and memory access with a real test recall, and shows the lessons it found. "Repair connection" fixes the first step that fails. "Use in agent context" puts the lessons into your AI chat. Nothing is sent by itself.
+- **You see when your Brain helps:** Claude Code shows one line when cachly brings back a lesson, for example `✓ Cachly Memory (2026-12-03 · docker:layer-cache +2)`.
+- **Prompts in Japanese, Korean and Chinese bring back lessons** in Claude Code and Copilot. Before, the hooks found nothing for them.
+- **Your critical rules come back after `/compact`** in Claude Code, in front of the briefing.
+- **New rule files tell your AI to save a correction right away**, so it is shown at the start of every later session.
+
+### Easier setup
+
 - **Browser sign-in waits 30 minutes instead of 10**, as long as the code is valid. If it ends without success, the message says why and offers "Try again".
 - **Trial Brain: "Link account" stays in the status bar** from the first lesson until you link an account. The pop-up is gone.
 - **Link Account with a key in the folder settings:** one click removes that key and linking goes on. Before, it stopped there.
 - **The setup message comes back at the next start** until setup is done. A window without a folder gets one hint with an "Open Folder" button.
-- **Rule files tell your AI to save a correction right away**, so it is shown at the start of every later session.
-- **Security fix, inbox messages:** more invisible characters, look-alike brackets and fake system tags are removed or made harmless before a message reaches your chat.
-- **Updated Claude Code hooks**, the same build as in the cachly MCP server.
-- **Marketplace page:** shorter start, current plan limits and working links to the public repository. The extension is easier to find under "ai memory", "mcp memory" and "claude code".
-- **Fix: a full disk or a second window no longer leaves half a file** in `.claude/settings.json`, the hook files and the Git hook.
-- **Fix: the Git hook keeps file names with umlauts and commas.**
-- **Fix: a replaced trial Brain stays replaced.** At startup, the ID of the deleted Brain could be written back into `.vscode/settings.json`. Lessons then stayed on your computer.
-- **Fix: offline lessons arrive exactly once.** When a trial Brain was replaced while the queue was being sent, lessons could arrive twice. A lesson saved during sending could get lost.
-- **Fix: your files stay as you wrote them.** `.claude/settings.json` with comments is no longer rewritten without them, and text such as `"Bash(echo [x,])"` keeps its comma. Files with a byte order mark are read instead of being reported as broken.
-- **Fix: no double hooks** when you added your own hook to the cachly group in `.claude/settings.json`.
-- **Fix: your own start command, `env` and fields on the cachly entry in `.mcp.json` stay.**
-- **Security fix, self-hosted servers**: the Claude Code and Copilot hooks now talk to your server (`cachly.apiUrl`) instead of `api.cachly.dev`.
-- **Privacy: usage statistics are off until you turn them on.** The extension sent usage events without asking, even with telemetry switched off in VS Code. Now it sends them only if telemetry is on in VS Code and you turn on the new setting `cachly.telemetry.enabled`. Turning either one off takes effect at once. A project cannot turn it on for you.
-- **Usage events, if you turn them on,** now also cover the browser sign-in (started, finished, failed and why) and the first recall that found something. No file names, no code.
+- **Shorter Marketplace page** with current plan limits and working links to the public repository.
+
+### Fixed
+
+- **A full disk or a second window no longer leaves half a file** in `.claude/settings.json`, the hook files and the Git hook.
+- **Your files stay as you wrote them.** `.claude/settings.json` with comments is no longer rewritten without them, and text such as `"Bash(echo [x,])"` keeps its comma. Files with a byte order mark are read instead of being reported as broken.
+- **Your own start command, `env` and fields on the cachly entry in `.mcp.json` stay.**
+- **No double hooks** when you added your own hook to the cachly group in `.claude/settings.json`.
+- **Offline lessons arrive exactly once.** When a trial Brain was replaced while the queue was being sent, lessons could arrive twice. A lesson saved during sending could get lost.
+- **A replaced trial Brain stays replaced.** At startup, the ID of the deleted Brain could be written back into `.vscode/settings.json`. Lessons then stayed on your computer.
+- **New Git hooks keep file names with umlauts and commas.**
+- **The Git hook follows the project to a new Brain.** Before, new commits still went to the old one.
+- **"Invite Teammate" works with your own server:** the copied command contains its address.
 
 ---
 

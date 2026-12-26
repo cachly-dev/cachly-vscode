@@ -4,7 +4,6 @@ import { resolve } from 'node:path';
 import {
   DEFAULT_API_URL,
   normalizeBaseUrl,
-  normalizeSafeApiUrl,
   resolveInstanceId,
   classifyInstanceError,
   isValidApiKey,
@@ -232,21 +231,5 @@ describe('buildClsPostCommitHook', () => {
     expect(hook).not.toContain("'$MSG'");
     expect(hook).toContain('execFileSync');
     expect(hook).not.toContain('execSync');
-  });
-});
-
-describe('normalizeSafeApiUrl', () => {
-  it('accepts https URLs and loopback http URLs', () => {
-    expect(normalizeSafeApiUrl('https://api.cachly.dev/')).toBe('https://api.cachly.dev');
-    expect(normalizeSafeApiUrl('https://custom.eu.example/api/')).toBe('https://custom.eu.example/api');
-    expect(normalizeSafeApiUrl('http://127.0.0.1:8080/')).toBe('http://127.0.0.1:8080');
-    expect(normalizeSafeApiUrl('http://localhost:8080')).toBe('http://localhost:8080');
-  });
-
-  it('rejects non-loopback http, non-http schemes, and malformed URLs', () => {
-    expect(normalizeSafeApiUrl('http://attacker.example')).toBe(DEFAULT_API_URL);
-    expect(normalizeSafeApiUrl('javascript:alert(1)')).toBe(DEFAULT_API_URL);
-    expect(normalizeSafeApiUrl('not a url')).toBe(DEFAULT_API_URL);
-    expect(normalizeSafeApiUrl('')).toBe(DEFAULT_API_URL);
   });
 });

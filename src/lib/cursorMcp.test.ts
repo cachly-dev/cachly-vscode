@@ -7,7 +7,8 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import { erzeugeCursorAnbindung } from './cursorMcp';
-import { buildRemoteMcpSpec, REMOTE_MCP_URL } from './mcpProvider';
+import { buildMcpSpec, buildRemoteMcpSpec, REMOTE_MCP_URL } from './mcpProvider';
+import { leseServerAdresse } from './serverAdresse';
 
 function cursor() {
   const registerServer = vi.fn();
@@ -31,6 +32,31 @@ describe('erzeugeCursorAnbindung', () => {
       },
     });
     expect(a.zustand()).toBe('angemeldet');
+  });
+
+  it('eigener Server: nimmt die Anmeldung bei mcp.cachly.dev zurueck und startet einen lokalen Prozess', () => {
+    const c = cursor();
+    let apiUrl = '';
+    const a = erzeugeCursorAnbindung(c.vs, () => buildMcpSpec('cky_live_abc', 'inst-1', '0.14.7', leseServerAdresse(apiUrl)), () => false);
+    a.refresh();
+    expect(c.registerServer.mock.lastCall?.[0].server.url).toBe(REMOTE_MCP_URL);
+
+    apiUrl = 'https://brain.example.com';
+    a.refresh();
+    expect(c.unregisterServer).toHaveBeenCalledTimes(1);
+    expect(c.registerServer).toHaveBeenLastCalledWith({
+      name: 'cachly',
+      server: {
+        command: 'npx',
+        args: ['-y', '@cachly-dev/mcp-server@latest'],
+        env: { CACHLY_API_URL: 'https://brain.example.com', CACHLY_BRAIN_INSTANCE_ID: 'inst-1' },
+      },
+    });
+
+    apiUrl = 'brain.example.com'; // Tippfehler: gar kein Server, nicht wieder der von cachly
+    a.refresh();
+    expect(c.unregisterServer).toHaveBeenCalledTimes(2);
+    expect(c.registerServer).toHaveBeenCalledTimes(2);
   });
 
   it('meldet nur neu an, wenn sich Schluessel oder Brain aendern', () => {

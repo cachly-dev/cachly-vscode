@@ -10,12 +10,18 @@
 //
 // Cursor hat dafuer eine eigene Schnittstelle: vscode.cursor.mcp.registerServer
 // (Dokumentation "MCP Extension API"). Sie schreibt keine Datei ins Projekt.
+// Sie nimmt zwei Formen: `url` und `headers` fuer einen Server im Netz, `command`,
+// `args` und `env` fuer einen Prozess auf diesem Rechner (eigener Server, mcpProvider.ts).
 
 import { SERVER_NAME } from './mcpJson';
-import type { RemoteMcpSpec } from './mcpProvider';
+import { istLokal, type McpSpec } from './mcpProvider';
+
+export type CursorServer =
+  | { url: string; headers?: Record<string, string> }
+  | { command: string; args: string[]; env: Record<string, string> };
 
 export interface CursorMcpSchnittstelle {
-  registerServer: (eintrag: { name: string; server: { url: string; headers?: Record<string, string> } }) => void;
+  registerServer: (eintrag: { name: string; server: CursorServer }) => void;
   unregisterServer: (name: string) => void;
 }
 
@@ -49,7 +55,7 @@ function schnittstelle(vs: unknown): CursorMcpSchnittstelle | undefined {
 
 export function erzeugeCursorAnbindung(
   vs: unknown,
-  getSpec: () => RemoteMcpSpec | null,
+  getSpec: () => McpSpec | null,
   hatEigenenEintrag: () => boolean,
 ): CursorAnbindung {
   const api = schnittstelle(vs);
@@ -73,10 +79,13 @@ export function erzeugeCursorAnbindung(
         const spec = getSpec();
         if (!spec) { abmelden(); zustand = 'kein-schluessel'; return; }
         if (hatEigenenEintrag()) { abmelden(); zustand = 'eigener-eintrag'; return; }
-        const neu = JSON.stringify([spec.uri, spec.headers]);
+        const server: CursorServer = istLokal(spec)
+          ? { command: spec.command, args: spec.args, env: spec.env }
+          : { url: spec.uri, headers: spec.headers };
+        const neu = JSON.stringify(server);
         if (neu !== angemeldet) {
           abmelden();
-          api.registerServer({ name: SERVER_NAME, server: { url: spec.uri, headers: spec.headers } });
+          api.registerServer({ name: SERVER_NAME, server });
           angemeldet = neu;
         }
         zustand = 'angemeldet';

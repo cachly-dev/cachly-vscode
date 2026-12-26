@@ -12,6 +12,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ersetzeDatei } from './dateiErsetzen';
 import { buildClsPostCommitHook, CLS_HOOK_VERSION, hatKommentare, parseJsonc } from './config';
+import { adresseImHook, setzeInHook, setzeInstanzImGitHook } from './eigenerServer';
+import { leseServerAdresse } from './serverAdresse';
 import {
   apiZeile,
   buildAmbientHook,
@@ -33,20 +35,35 @@ const keinLog: Log = () => undefined;
 const CLS_BLOCK = /(?:#!\/bin\/sh\n)?# cachly CLS[\s\S]*?\nexit 0\n?/;
 
 /**
- * Installiert den CLS-Git-Hook (post-commit). Idempotent: aktuell = nichts tun,
- * ein alter cachly-Block (auch einer mit Schluessel) = an Ort und Stelle
- * ersetzen, fremder Hook ohne cachly-Block = anhaengen. Wirft nie.
+ * Die Adresse, die in einen Hook gehoert. `apiUrl` fehlt (Altbestand): die, die schon dort steht.
+ * Sonst die eingestellte; beim Server von cachly keine, denn der ist die Vorgabe.
  */
-export async function installiereClsHook(root: string, instanceId: string, log: Log = keinLog): Promise<void> {
+function hookAdresse(apiUrl: string | undefined, vorhanden: string): string | undefined {
+  if (apiUrl === undefined) return adresseImHook(vorhanden);
+  const server = leseServerAdresse(apiUrl);
+  return server.art === 'standard' ? undefined : server.url;
+}
+
+/**
+ * Installiert den CLS-Git-Hook (post-commit). Idempotent: ein alter cachly-Block
+ * (auch einer mit Schluessel) wird an Ort und Stelle ersetzt, ein fremder Hook
+ * ohne cachly-Block bekommt unseren angehaengt. Wirft nie.
+ *
+ * Ein aktueller Block bleibt stehen, bekommt aber Brain und Server dieses Projekts
+ * (26.12.2026): Er kann aus der Zeit vor dem eigenen Server stammen, und ohne Adresse
+ * ginge jeder Commit samt Schluessel an api.cachly.dev.
+ */
+export async function installiereClsHook(root: string, instanceId: string, log: Log = keinLog, apiUrl?: string): Promise<void> {
   try {
     const gitDir = path.join(root, '.git');
     if (!fs.existsSync(gitDir)) return; // kein Git-Ordner (oder eine Worktree-Datei): auslassen
     const hookDir = path.join(gitDir, 'hooks');
     const hookPath = path.join(hookDir, 'post-commit');
     await fs.promises.mkdir(hookDir, { recursive: true });
-    const hookScript = buildClsPostCommitHook(instanceId);
     let vorhanden = '';
     try { vorhanden = await fs.promises.readFile(hookPath, 'utf8'); } catch { /* noch keiner */ }
+    const adresse = hookAdresse(apiUrl, vorhanden);
+    const hookScript = setzeInHook(buildClsPostCommitHook(instanceId) + '\n', () => adresse).trimEnd();
 
     if (!vorhanden) {
       await ersetzeDatei(hookPath, hookScript + '\n');
@@ -55,11 +72,13 @@ export async function installiereClsHook(root: string, instanceId: string, log: 
       return;
     }
     if (vorhanden.includes(`cachly CLS — Continuous Learning Stream ${CLS_HOOK_VERSION}`)) {
-      log('CLS hook already current in .git/hooks/post-commit');
+      const angeglichen = setzeInHook(setzeInstanzImGitHook(vorhanden, instanceId), () => adresse);
+      if (angeglichen !== vorhanden) await ersetzeDatei(hookPath, angeglichen);
+      log(`CLS hook ${angeglichen === vorhanden ? 'already current' : 'pointed to this Brain and server'} in .git/hooks/post-commit`);
       return;
     }
     if (CLS_BLOCK.test(vorhanden)) {
-      const ersetzt = vorhanden.replace(CLS_BLOCK, hookScript);
+      const ersetzt = vorhanden.replace(CLS_BLOCK, () => hookScript);
       await ersetzeDatei(hookPath, ersetzt.endsWith('\n') ? ersetzt : ersetzt + '\n');
       try { await fs.promises.chmod(hookPath, 0o755); } catch { /* Windows */ }
       log('Upgraded CLS hook in .git/hooks/post-commit');
@@ -124,8 +143,7 @@ export async function installiereAmbientHooks(
       paths[event] = `\${CLAUDE_PROJECT_DIR}/.claude/hooks/${AMBIENT_SCRIPT_NAMES[event]}`;
       let prev = '';
       try { prev = await fs.promises.readFile(p, 'utf8'); } catch { /* neu */ }
-      const bisher = /^process\.env\.CACHLY_API_URL \|\|= '([^'\\\n]+)';$/m.exec(prev)?.[1];
-      const script = buildAmbientHook(event, instanceId, apiUrl ?? bisher) + '\n';
+      const script = buildAmbientHook(event, instanceId, hookAdresse(apiUrl, prev)) + '\n';
       if (prev !== script) {
         await ersetzeDatei(p, script);
         try { await fs.promises.chmod(p, 0o755); } catch { /* Windows */ }

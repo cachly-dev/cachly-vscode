@@ -11,6 +11,8 @@
 // The scripts are graceful by construction: any failure exits 0 with no output,
 // so a broken hook can never block the user's agent.
 
+import { GESPERRTE_ADRESSE } from './serverAdresse';
+
 /**
  * Bumped whenever a hook script changes so installers can upgrade old hooks.
  * v3: hooks became Node scripts (.mjs) invoked as `node "<path>"` — the
@@ -57,17 +59,24 @@ function jsString(s: string): string {
 }
 
 /**
- * Die Zeile mit einer eigenen API-Adresse (wie apiZeile in sdk/mcp/src/ambient-hooks.ts).
- * Ohne sie gingen Prompt und Schluessel eines eigenen Servers an api.cachly.dev.
+ * Die Zeile mit der Adresse eines eigenen Servers; keine Zeile heisst api.cachly.dev. Ein Hook
+ * sieht die Einstellungen des Editors nicht: Ohne die Zeile gingen Prompt und Schluessel an cachly.
+ *
+ * Fuer brauchbare Adressen Zeichen fuer Zeichen die Zeile von MCP (sdk/mcp/src/ambient-hooks.ts)
+ * und JetBrains. Deren EigenerServerTest schneidet diese Funktion samt jsString heraus und fuehrt
+ * sie allein aus: GESPERRTE_ADRESSE darf nur im letzten Fall gebraucht werden.
  */
 export function apiZeile(apiUrl: string | undefined): string[] {
+  const roh = (apiUrl ?? '').trim();
+  if (!roh) return [];
+  let adresse = '';
   try {
-    const u = new URL((apiUrl ?? '').trim());
-    if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.origin === 'https://api.cachly.dev') return [];
-    return [`process.env.CACHLY_API_URL ||= '${jsString(u.href.replace(/\/+$/, ''))}';`];
-  } catch {
-    return [];
-  }
+    const u = new URL(roh);
+    if (u.hostname === 'api.cachly.dev') return [];
+    if (u.protocol === 'https:' || u.protocol === 'http:') adresse = (u.origin + u.pathname).replace(/\/+$/, '');
+  } catch { /* keine Adresse: siehe naechste Zeile */ }
+  // Unbrauchbar heisst: Der Hook sendet nichts. Keine Zeile hiesse: Er sendet an cachly.
+  return [`process.env.CACHLY_API_URL ||= '${jsString(adresse || GESPERRTE_ADRESSE)}';`];
 }
 
 /**

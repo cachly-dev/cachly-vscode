@@ -49,6 +49,12 @@ describe('pruefeApiAdresse', () => {
     expect(pruefeApiAdresse({ globalValue: 'https://api.cachly.dev', workspaceFolderValue: 'https://x' }))
       .toEqual({ art: 'arbeitsbereich' });
   });
+
+  // Sonst gingen Anmeldung und Test-Schluessel an api.cachly.dev statt an den eigenen Server.
+  it('bricht bei einer unbrauchbaren Adresse ab, statt auf cachly auszuweichen', () => {
+    expect(pruefeApiAdresse({ globalValue: 'htps://selbst.example' })).toEqual({ art: 'unbrauchbar', grund: 'keine-adresse' });
+    expect(pruefeApiAdresse({ globalValue: 'http://selbst.example' })).toEqual({ art: 'unbrauchbar', grund: 'kein-https' });
+  });
 });
 
 describe('Anmeldung bei Keycloak', () => {

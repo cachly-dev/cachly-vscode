@@ -55,6 +55,8 @@ export interface AltbestandEingabe {
   home?: string;
   /** Pfad zu cachly-ambient-einblendung.mjs in der Erweiterung. */
   buendelQuelle: string;
+  /** Der eigene Server; fehlt er, bleibt in den Hooks die Adresse, die schon dort steht. */
+  apiUrl?: string;
   /** Darf ein anderer Schluessel im Heimordner ersetzt werden? (Nur, wenn wir ihn selbst dorthin gelegt haben.) */
   darfErsetzen?: (alterSchluessel: string) => boolean;
   /** Der Mensch hat bestaetigt: den Schluessel im Heimordner ersetzen. */
@@ -100,9 +102,10 @@ export function schluesselImHookSkript(text: string): { schluessel?: string; ins
   return { schluessel: schluessel || undefined, instanceId: i ? ausJsString(i[1]) : undefined };
 }
 
+/** Der Git-Hook, und die Hook-Skripte vom Juli 2026: Sie endeten noch auf `.sh`. */
 export function schluesselImGitHook(text: string): { schluessel?: string; instanceId?: string } {
   // Nur im cachly-Block: ein fremder Hook darf eine eigene Variable gleichen Namens haben.
-  const block = /# cachly CLS[\s\S]*?\nexit 0\n?/.exec(text)?.[0];
+  const block = /# cachly (?:CLS|Ambient Recall)[\s\S]*?\nexit 0\n?/.exec(text)?.[0];
   if (!block) return {};
   const k = /^export CACHLY_JWT="([^"\n]*)"/m.exec(block);
   const i = /^export CACHLY_BRAIN_INSTANCE_ID="([^"\n]*)"/m.exec(block);
@@ -209,13 +212,13 @@ export async function bereinigeAltbestand(e: AltbestandEingabe): Promise<Altbest
       const skripte = funde.filter((f) => f.art === 'hook-skript');
       if (skripte.length) {
         const instanceId = skripte.find((f) => f.instanceId)?.instanceId ?? e.instanceId;
-        await bereinigeHookSkripte(ordner, skripte, instanceId, e.buendelQuelle, log);
+        await bereinigeHookSkripte(ordner, skripte, instanceId, e.buendelQuelle, log, e.apiUrl);
         ergebnis.bereinigt.push(...skripte.map((f) => path.join(ordner, f.datei)));
       }
       const git = funde.find((f) => f.art === 'git-hook');
       if (git) {
         const instanceId = git.instanceId ?? e.instanceId;
-        if (instanceId) await installiereClsHook(ordner, instanceId, log);
+        if (instanceId) await installiereClsHook(ordner, instanceId, log, e.apiUrl);
         // Hat das Neuschreiben die Zeile nicht erwischt (kein Instanz, fremder Aufbau), faellt sie einzeln heraus.
         const ziel = path.join(ordner, git.datei);
         const text = await liesOderNichts(ziel);
@@ -244,9 +247,10 @@ async function bereinigeHookSkripte(
   instanceId: string | undefined,
   buendelQuelle: string,
   log: Log,
+  apiUrl: string | undefined,
 ): Promise<void> {
   if (instanceId && (await liesOderNichts(buendelQuelle)) !== undefined) {
-    await installiereAmbientHooks(ordner, instanceId, buendelQuelle, log);
+    await installiereAmbientHooks(ordner, instanceId, buendelQuelle, log, apiUrl);
   }
   // Was danach noch einen Schluessel traegt, verliert die Zeile.
   for (const f of skripte) {

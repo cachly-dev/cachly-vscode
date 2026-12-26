@@ -117,6 +117,47 @@ describe('installiereClsHook (v3)', () => {
     expect(h).toContain('# cachly CLS');
   });
 
+  // Bis 0.14.6 nannte der Git-Hook keine Adresse: Jeder Commit ging samt Schluessel an api.cachly.dev.
+  describe('eigener Server', () => {
+    const EIGEN = 'https://brain.example.com';
+    const hook = () => lies('.git', 'hooks', 'post-commit');
+    const ZEILE = `[ -n "\${CACHLY_API_URL:-}" ] || export CACHLY_API_URL='${EIGEN}'`;
+
+    it('steht im neuen Hook gleich hinter dem Brain; beim Server von cachly steht keine Adresse', async () => {
+      await installiereClsHook(root, INSTANZ, undefined, `${EIGEN}/`);
+      expect(hook()).toContain(`export CACHLY_BRAIN_INSTANCE_ID="${INSTANZ}"\n${ZEILE}\nCLS_SHA=`);
+      await installiereClsHook(root, INSTANZ, undefined, 'https://api.cachly.dev');
+      expect(hook()).not.toContain('CACHLY_API_URL');
+    });
+
+    it('kommt auch in einen Hook, der schon aktuell ist, und bleibt beim Neuschreiben ohne Angabe', async () => {
+      await installiereClsHook(root, INSTANZ);
+      await installiereClsHook(root, INSTANZ, undefined, EIGEN);
+      expect(hook()).toContain(ZEILE);
+      await installiereClsHook(root, INSTANZ);
+      expect(hook()).toContain(ZEILE);
+      expect(hook().match(/CACHLY_API_URL=/g)).toHaveLength(1);
+    });
+
+    it('ein aktueller Hook bekommt das Brain dieses Projekts, sonst landen die Commits im alten', async () => {
+      fs.mkdirSync(path.join(root, '.git', 'hooks'), { recursive: true });
+      await installiereClsHook(root, 'altes-brain');
+      fs.writeFileSync(path.join(root, '.git', 'hooks', 'post-commit'), `${FREMDER_GIT_HOOK}\n${hook()}`);
+      await installiereClsHook(root, INSTANZ, undefined, EIGEN);
+      expect(hook().startsWith(FREMDER_GIT_HOOK)).toBe(true);
+      expect(hook()).toContain(`export CACHLY_BRAIN_INSTANCE_ID="${INSTANZ}"\n${ZEILE}\n`);
+      expect(hook()).not.toContain('altes-brain');
+    });
+
+    it('ein alter Block mit Schluessel wird ersetzt und nennt danach den Server', async () => {
+      fs.mkdirSync(path.join(root, '.git', 'hooks'), { recursive: true });
+      fs.writeFileSync(path.join(root, '.git', 'hooks', 'post-commit'), alterGitHook(INSTANZ, SCHLUESSEL));
+      await installiereClsHook(root, INSTANZ, undefined, EIGEN);
+      expect(hook()).toContain(ZEILE);
+      expect(hook()).not.toContain(SCHLUESSEL);
+    });
+  });
+
   it('tut nichts ohne .git', async () => {
     const ohneGit = fs.mkdtempSync(path.join(os.tmpdir(), 'cachly-ohnegit-'));
     try {

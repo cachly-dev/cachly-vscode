@@ -1254,13 +1254,20 @@ describe('KI-Verbindung in Cursor und Windsurf', () => {
 
     ext.activate(kontext());
 
+    // Der eingestellte Server ist nicht der von cachly: also ein lokaler Prozess, der mit ihm spricht.
+    // Bis 0.14.6 stand hier https://mcp.cachly.dev/mcp samt Schluessel. Den Server von cachly prueft
+    // eigenerServer.e2e.test.ts (Gegenprobe).
     expect(angemeldet).toEqual([{
       name: 'cachly',
       server: {
-        url: 'https://mcp.cachly.dev/mcp',
-        headers: { Authorization: `Bearer ${LIVE_KEY}`, 'X-Cachly-Instance': INSTANZ },
+        command: 'npx',
+        args: ['-y', '@cachly-dev/mcp-server@latest'],
+        env: { CACHLY_API_URL: attrappeUrl, CACHLY_BRAIN_INSTANCE_ID: INSTANZ },
       },
     }]);
+    // Der Prozess liest den Schluessel im Heimordner. Ohne ihn haette der Agent keinen Zugang.
+    await warteBis(() => fs.existsSync(homeDatei('.cachly', 'credentials.json')), 'Schluessel im Heimordner');
+    expect(credentials().apiKey).toBe(LIVE_KEY);
     ext.deactivate();
   });
 

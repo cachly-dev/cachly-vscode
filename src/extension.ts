@@ -6,18 +6,19 @@ import * as fs from 'fs';
 import * as os from 'os';
 import { spawn } from 'child_process';
 import {
-  normalizeBaseUrl,
-  normalizeSafeApiUrl,
   classifyInstanceError,
+  DEFAULT_API_URL,
   isValidApiKey,
   isValidInstanceId,
   INSTANZ_ID_MUSTER,
   parseJsonc,
   type BrainStatus,
 } from './lib/config';
-import { bindeCopilotAn, nachholenErledigt, verbindungsSatz, type CopilotAnbindung } from './lib/copilotMcp';
+import {
+  bindeCopilotAn, hatCachlyEintrag, liestWurzelMcpJson, nachholenErledigt, verbindungsSatz, type CopilotAnbindung,
+} from './lib/copilotMcp';
 import { erzeugeCursorAnbindung, type CursorAnbindung } from './lib/cursorMcp';
-import { bindeWindsurfAn, type WindsurfErgebnis } from './lib/windsurfMcp';
+import { bindeWindsurfAn, windsurfMcpPfad, type WindsurfErgebnis } from './lib/windsurfMcp';
 import {
   pruefeSchluesselQuelle, pruefeApiAdresse, starteKeycloakAnmeldung, warteAufKeycloakAnmeldung, uebernimm, brainImKonto,
   erfolgsText, fehlerText, type Post, type Get,
@@ -31,9 +32,17 @@ import { telemetrieErlaubt, TELEMETRIE_EINSTELLUNG } from './lib/telemetrie';
 import { fuegeInMcpJsonEin, hatCachlyMcpEintrag } from './lib/mcpJson';
 import { erkenneGitHost, ersetzeStringWert, fuegeStringWertEin } from './lib/gitHost';
 import { frischeBuendelAuf, installiereAmbientHooks, installiereClsHook, installiereCopilotHooks } from './lib/projektHooks';
-import { legeSchluesselImHeimAb, liesHeimKennung, schluesselFingerabdruck, type HeimAblage } from './lib/schluessel';
+import {
+  legeSchluesselImHeimAb, liesHeimKennung, liesHeimSchluessel, schluesselFingerabdruck, type HeimAblage,
+} from './lib/schluessel';
 import { hilfeZu, hilfeZuFehler, type SchluesselGrund } from './lib/schluesselHilfe';
 import { bereinigeAltbestand, type AltbestandErgebnis } from './lib/altbestand';
+import { setzeInCi } from './lib/eigenerServer';
+import {
+  ADRESSE_KNOPF, adressHinweis, CLOUD_KNOPF, GESPERRTE_ADRESSE, leseServerAdresse, nenntEigenenServer,
+  type AdressGrund, type ServerAdresse,
+} from './lib/serverAdresse';
+import { nachzugText, zieheServerNach } from './lib/serverNachziehen';
 import { editorFassung, programmName } from './lib/programm';
 import { kontoPfad, liesKontoDatei, werteKontoAus } from './lib/konto';
 import {
@@ -57,7 +66,7 @@ import {
   type SidebarLesson, type SidebarNode,
 } from './lib/sidebarModel';
 import {
-  buildRemoteMcpSpec, registerNativeMcpProvider, type RegisteredMcpProvider,
+  buildMcpSpec, istLokal, registerNativeMcpProvider, type McpSpec, type RegisteredMcpProvider,
 } from './lib/mcpProvider';
 import {
   POSTFACH_HINWEIS_TAKT_MS, abrufPfad, chatText, hinweisLeser, hinweisText,
@@ -66,7 +75,7 @@ import {
 import { PostfachStromLaeufer, stromPfad, type StromAntwort } from './lib/postfachStrom';
 import { oeffneImChat } from './lib/postfachChat';
 import {
-  BEFEHL as PROJEKT_SPEICHER_BEFEHL, ERSTER_RECALL_MERKER, agentKontextText, arbeitsbereichSchluessel,
+  BEFEHL as PROJEKT_SPEICHER_BEFEHL, ERSTER_RECALL_MERKER, STAND_OHNE_ADRESSE, agentKontextText, arbeitsbereichSchluessel,
   bauProjektSpeicherKnoten, erzeugeRecallMelder, pruefeProjektSpeicher, reparaturFuer,
   type ProjektInfo, type ProjektSpeicherStand, type RecallPfad,
 } from './lib/projektSpeicher';
@@ -219,10 +228,10 @@ async function flushZugang(): Promise<FlushZugang | undefined> {
   const config = vscode.workspace.getConfiguration('cachly');
   const apiKey = config.get<string>('apiKey', '');
   const instanceId = await getEffectiveInstanceId();
-  const baseUrl = apiBaseUrl(config);
-  if (!extensionContext || !isValidApiKey(apiKey) || !instanceId) return undefined;
+  const server = serverAdresse(config);
+  if (!extensionContext || !isValidApiKey(apiKey) || !instanceId || server.art === 'unbrauchbar') return undefined;
   if (extensionContext.globalState.get<OfflineLesson[]>(OFFLINE_QUEUE_KEY, []).length === 0) return undefined;
-  return { apiKey, instanceId, baseUrl };
+  return { apiKey, instanceId, baseUrl: server.url };
 }
 
 async function flushDurchlauf({ apiKey, instanceId, baseUrl }: FlushZugang): Promise<number> {
@@ -419,21 +428,76 @@ function recordAmbientInjection(injectedTokens: number, lessonsSurfaced: number)
     `(session ~${sessionInjectedTokens} tok / ${sessionInjections} surfaced)`);
 }
 
-// Canonical production API base. Read via apiBaseUrl() — never inline config.get
-// with a string default, because vscode's get(key, default) only falls back to
-// the default when the value is `undefined`. A user who has `cachly.apiUrl` set
-// to an EMPTY STRING (a very common mistake / stale setting) would otherwise get
-// `''` back, making every request a host-less relative URL that always fails →
-// the Brain shows "OFFLINE" forever. apiBaseUrl() treats empty/whitespace as
-// "unset" and also strips trailing slashes so URL concatenation stays correct.
-const DEFAULT_API_URL = 'https://api.cachly.dev';
-function apiBaseUrl(config?: vscode.WorkspaceConfiguration): string {
+/**
+ * Der Server aus `cachly.apiUrl` (lib/serverAdresse.ts). Nur die Benutzer-Einstellung zaehlt:
+ * Ein fremdes Repository darf die Adresse nicht in .vscode/settings.json umbiegen, sonst
+ * gingen Schluessel und GitHub-Token an seinen Server.
+ */
+function serverAdresse(config?: vscode.WorkspaceConfiguration): ServerAdresse {
+  // Solange jemand die Adresse tippt, gilt keine: nichts wird gesendet, nichts geschrieben.
+  if (neueAdresseTimer) return leseServerAdresse(GESPERRTE_ADRESSE);
   const cfg = config ?? vscode.workspace.getConfiguration('cachly');
   const inspected = typeof cfg.inspect === 'function' ? cfg.inspect<string>('apiUrl') : undefined;
-  // Security: never allow workspace/folder .vscode/settings.json to override apiUrl
-  // and exfiltrate API keys or GitHub OAuth tokens.
-  const raw = inspected !== undefined ? inspected.globalValue : cfg.get<string>('apiUrl', '');
-  return normalizeSafeApiUrl(raw, DEFAULT_API_URL);
+  const eintrag = inspected !== undefined ? inspected.globalValue : cfg.get<string>('apiUrl', '');
+  // Ein eigener Server, den nur das Projekt nennt: nicht dorthin senden, aber auch nicht still zu cachly.
+  if (!String(eintrag ?? '').trim() && nurImProjekt()) return { art: 'unbrauchbar', url: GESPERRTE_ADRESSE, grund: 'nur-im-projekt' };
+  return leseServerAdresse(eintrag);
+}
+
+/** Nennt das Projekt in diesem Fenster einen eigenen Server? Siehe nenntEigenenServer(). */
+function nurImProjekt(): boolean {
+  const { workspaceFile, workspaceFolders } = vscode.workspace;
+  const dateien = (workspaceFolders ?? []).filter(({ uri }) => uri.scheme === 'file')
+    .map(({ uri }) => path.join(uri.fsPath, '.vscode', 'settings.json'));
+  if (workspaceFile?.scheme === 'file') dateien.push(workspaceFile.fsPath);
+  // Container, WSL, SSH: Dort landet, was in der devcontainer.json unter `customizations.vscode.settings` steht.
+  const ablage = vscode.env.remoteName ? extensionContext?.globalStorageUri?.fsPath : undefined; // …/data/User/globalStorage/<id>
+  if (ablage) dateien.push(path.join(ablage, '..', '..', '..', 'Machine', 'settings.json'));
+  return dateien.some((datei) => {
+    try { return nenntEigenenServer(fs.readFileSync(datei, 'utf8')); } catch { return false; }
+  });
+}
+
+/**
+ * Die Basis jeder API-Adresse. Nie `config.get` mit Vorgabe an der Stelle selbst: Ein leeres
+ * `cachly.apiUrl` ergaebe eine Adresse ohne Rechner und fuer immer "OFFLINE". Bei einer
+ * unbrauchbaren Einstellung kommt GESPERRTE_ADRESSE zurueck, und transport() sendet nichts.
+ */
+function apiBaseUrl(config?: vscode.WorkspaceConfiguration): string {
+  return serverAdresse(config).url;
+}
+
+/** Gruende, zu denen von selbst schon eine Meldung kam. Leer, sobald die Adresse wieder stimmt. */
+const gemeldeteAdressen = new Set<AdressGrund>();
+
+/**
+ * Ist `cachly.apiUrl` unbrauchbar? Dann sendet die Erweiterung nichts, und der Mensch liest, warum.
+ * `gefragt`: Er hat gerade etwas angeklickt, also jedes Mal. Von selbst nur einmal je Grund und
+ * nicht im Ruhemodus; die Statusleiste zeigt es immer.
+ */
+function adresseUnbrauchbar(gefragt = true): boolean {
+  if (neueAdresseTimer) {
+    if (!gefragt) return true;
+    uebernimmNeueAdresse(); // wer klickt, tippt nicht mehr
+  }
+  const config = vscode.workspace.getConfiguration('cachly');
+  const server = serverAdresse(config);
+  if (server.art !== 'unbrauchbar') {
+    gemeldeteAdressen.clear();
+    return false;
+  }
+  if (!gefragt && (gemeldeteAdressen.has(server.grund) || config.get<boolean>('quietMode', false))) return true;
+  gemeldeteAdressen.add(server.grund);
+  const knoepfe = server.grund === 'nur-im-projekt' ? [ADRESSE_KNOPF, CLOUD_KNOPF] : [ADRESSE_KNOPF];
+  void vscode.window.showWarningMessage(`🧠 cachly: ${adressHinweis(server.grund)}`, ...knoepfe).then((wahl) => {
+    if (wahl === ADRESSE_KNOPF) void vscode.commands.executeCommand('workbench.action.openSettings', 'cachly.apiUrl');
+    // Ausdruecklich eingetragen heisst entschieden: Dann zaehlt das Projekt nicht mehr.
+    if (wahl === CLOUD_KNOPF) {
+      void config.update('apiUrl', DEFAULT_API_URL, vscode.ConfigurationTarget.Global)
+        .then(uebernimmNeueAdresse, (e: Error) => void vscode.window.showErrorMessage(`🧠 cachly: ${e.message}`));
+    }
+  });
+  return true;
 }
 
 // Last valid instanceId resolved via getEffectiveInstanceId() — used by sync providers
@@ -611,6 +675,14 @@ function activateFull(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand(PROJEKT_SPEICHER_BEFEHL.uebernehmen, uebernehmeInAgentKontext),
   );
 
+  // Zuerst der Server: Die Hooks im Projekt laufen auch ohne den Editor und senden, sobald jemand tippt.
+  void gleicheServerAb('start');
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeWorkspaceFolders(() => void gleicheServerAb('folders')),
+    vscode.window.onDidChangeActiveTextEditor((editor) => void gleicheNeuesProjektAb(editor?.document.uri)),
+    { dispose: () => clearTimeout(neueAdresseTimer) },
+  );
+
   // Wave 2 + Wave 3: Activity Bar Sidebar, native MCP provider, and offline AI rule scanner
   // (der Pruefer laeuft schon, wenn der Ordner vorher im eingeschraenkten Modus war)
   initSidebarAndNativeMcp(context);
@@ -630,7 +702,7 @@ function activateFull(context: vscode.ExtensionContext): void {
   // Config change → restart loop
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('cachly')) startRefreshLoop();
+      if (e.affectsConfiguration('cachly')) beiNeuerEinstellung(e.affectsConfiguration('cachly.apiUrl'));
       if (e.affectsConfiguration(`cachly.${TELEMETRIE_EINSTELLUNG}`)) wendeTelemetrieAn();
     }),
     vscode.env.onDidChangeTelemetryEnabled(wendeTelemetrieAn),
@@ -808,7 +880,7 @@ function activateFull(context: vscode.ExtensionContext): void {
   // Heimordner. Meldung nur, wenn wirklich einer gefunden wurde.
   // Danach das Hook-Buendel in Projekten auffrischen, in denen schon eines liegt:
   // ein Update brachte es bis 0.12.18 nur mit "cachly: Setup" dorthin.
-  setTimeout(() => void bereinigeProjektAltbestand('start').then(() => buendelImProjektAuffrischen()), 1500);
+  setTimeout(() => void nacheinander(() => bereinigeProjektAltbestand('start').then(() => buendelImProjektAuffrischen())), 1500);
 
   // MCP setup-detection: if Brain is configured but no .mcp.json found in workspace,
   // auto-write it — runs after silentAutoSetup has had time to complete (6s delay)
@@ -851,6 +923,7 @@ function starteAutoSetup(context: vscode.ExtensionContext): void {
   setTimeout(() => {
     // Ordner in den 2 s wieder zu? Dann von vorn warten statt ein Konto ohne Ordner anzulegen.
     if (!hatVertrautenOrdner()) { autoSetupAngestossen = false; return; }
+    if (adresseUnbrauchbar(false)) { autoSetupAngestossen = false; return; }
     void silentAutoSetup(context).then((provisioned) => {
       if (!provisioned) {
         // Automatische Einrichtung ist fehlgeschlagen (Anmeldung nötig, 403 oder offline).
@@ -874,17 +947,60 @@ function starteAutoSetup(context: vscode.ExtensionContext): void {
   }, 2000);
 }
 
+// ── Neue Einstellung ──────────────────────────────────────────────────────────
+
+/**
+ * So lange ruht alles nach einer neuen Server-Adresse. VS Code speichert schon beim Tippen, und
+ * `https://brain.example.co` ist eine gueltige Adresse, nur nicht die eigene: Der Schluessel ginge dorthin.
+ */
+const NEUE_ADRESSE_RUHE_MS = 2000;
+/** Laeuft er, ist die Adresse noch nicht fertig: siehe serverAdresse(). */
+let neueAdresseTimer: NodeJS.Timeout | undefined;
+
+function beiNeuerEinstellung(neueAdresse: boolean): void {
+  if (!neueAdresse && !neueAdresseTimer) { uebernimmEinstellung(); return; }
+  clearTimeout(neueAdresseTimer);
+  haltRefreshAn();
+  neueAdresseTimer = setTimeout(uebernimmNeueAdresse, NEUE_ADRESSE_RUHE_MS);
+}
+
+function uebernimmNeueAdresse(): void {
+  clearTimeout(neueAdresseTimer);
+  neueAdresseTimer = undefined;
+  abgeglichen.clear();
+  uebernimmEinstellung();
+}
+
+/** Schluessel, Brain oder Server haben sich geaendert: Was davon abhaengt, beginnt neu. */
+function uebernimmEinstellung(): void {
+  startRefreshLoop();
+  projektSpeicherStand = undefined;
+  nativeMcpHandle?.refresh();
+  cursorAnbindung?.refresh();
+  refreshSidebars();
+  void gleicheServerAb('settings');
+}
+
 // ── Refresh loop ──────────────────────────────────────────────────────────────
 
-function startRefreshLoop() {
+function haltRefreshAn(): void {
   if (refreshTimer) clearInterval(refreshTimer);
   stopPostfachHinweis();
+}
+
+function startRefreshLoop() {
+  haltRefreshAn();
 
   const config = vscode.workspace.getConfiguration('cachly');
   const apiKey = config.get<string>('apiKey', '');
   // Use getEffectiveInstanceId async — for the synchronous gate we check global first,
   // and if missing, resolve git-root/folder instanceId asynchronously before giving up.
   const instanceIdQuick = config.get<string>('instanceId', '');
+
+  if (adresseUnbrauchbar(false)) {
+    zeigeAdresseInStatusleiste();
+    return; // kein Takt: es gibt niemanden zu fragen, bis die Einstellung stimmt
+  }
 
   if (!isValidApiKey(apiKey)) {
     statusBarItem.text = '$(brain) cachly: click to connect';
@@ -955,7 +1071,7 @@ function stopPostfachHinweis(): void {
 /** Oeffnet GET .../postfach/strom. Antwort ist ein Strom von Stuecken; schliesse() zerstoert die Verbindung. */
 function oeffnePostfachStrom(url: string, apiKey: string): Promise<StromAntwort> {
   return new Promise((resolve, reject) => {
-    const mod = new URL(url).protocol === 'https:' ? https : http;
+    const mod = transport(url);
     const req = mod.get(url, {
       headers: { 'Authorization': `Bearer ${apiKey}`, 'Accept': 'text/event-stream', 'Cache-Control': 'no-cache', 'User-Agent': userAgent() },
     }, (res) => {
@@ -1151,8 +1267,20 @@ async function merkeAdresseCta(lessons: number): Promise<void> {
   log(`link-account CTA shown (lessons: ${lessons})`);
 }
 
+function zeigeAdresseInStatusleiste(): void {
+  const server = serverAdresse();
+  if (server.art !== 'unbrauchbar') return;
+  statusBarItem.text = '$(warning) cachly: check server address';
+  statusBarItem.tooltip = new vscode.MarkdownString(`**🔌 ${adressHinweis(server.grund)}**\n\n_Click to fix it._`);
+  statusBarItem.command = 'cachly.fixConnection';
+  statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+  statusBarItem.show();
+}
+
 async function updateStatusBar() {
   try {
+    if (neueAdresseTimer) return; // gleich gilt die neue Adresse, dann beginnt alles neu
+    if (serverAdresse().art === 'unbrauchbar') { zeigeAdresseInStatusleiste(); return; }
     // Never-connected state: a fresh install has no apiKey/instance. fetchBrainHealth
     // would report 'unreachable' (→ "OFFLINE"), which wrongly reads as a network blip.
     // Show a loud, friendly "Connect your Brain" instead so nobody sits in silence.
@@ -1333,7 +1461,7 @@ async function fetchBrainHealth(): Promise<BrainHealth> {
     insights: null,
   };
 
-  if (!isValidApiKey(apiKey) || !instanceId) return result;
+  if (!isValidApiKey(apiKey) || !instanceId || serverAdresse(config).art === 'unbrauchbar') return result;
   result.testBrain = istSofortTestSchluessel(apiKey);
 
   // Instance fetch with one transient-retry — a single network blip or slow
@@ -1428,11 +1556,13 @@ async function fetchBrainHealth(): Promise<BrainHealth> {
 interface DoctorCheck { label: string; ok: boolean; detail: string; }
 
 async function runBrainDoctor(): Promise<void> {
+  if (neueAdresseTimer) uebernimmNeueAdresse();
   const ch = getOutputChannel();
   ch.show(true);
   const checks: DoctorCheck[] = [];
   const config = vscode.workspace.getConfiguration('cachly');
-  const baseUrl = apiBaseUrl(config);
+  const server = serverAdresse(config);
+  const baseUrl = server.url;
   const apiKey = config.get<string>('apiKey', '');
   const instanceId = await getEffectiveInstanceId();
 
@@ -1459,12 +1589,17 @@ async function runBrainDoctor(): Promise<void> {
     checks.push({ label: 'Instance id', ok: true, detail: instanceId });
   }
 
-  ch.appendLine(`  base URL: ${baseUrl}`);
+  ch.appendLine(`  base URL: ${server.art === 'unbrauchbar' ? 'not usable' : baseUrl}`);
   ch.appendLine('');
+  if (server.art === 'unbrauchbar') {
+    checks.push({ label: 'Server address', ok: false, detail: adressHinweis(server.grund) });
+  }
 
   // 3. Live instance fetch (only if we have both credentials)
   let instanceStatus: BrainStatus = 'unreachable';
-  if (apiKey && instanceId) {
+  if (server.art === 'unbrauchbar') {
+    checks.push({ label: 'Instance reachable', ok: false, detail: 'skipped: no usable server address' });
+  } else if (apiKey && instanceId) {
     const t0 = Date.now();
     try {
       await apiGet(`${baseUrl}/api/v1/instances/${instanceId}`, apiKey);
@@ -1515,12 +1650,14 @@ async function runBrainDoctor(): Promise<void> {
 
   ch.appendLine(`  Result: ✗ ${failed.length} problem(s) found — see above.`);
   const needsSetup = !apiKey || !instanceId || instanceStatus === 'setup_needed' || instanceStatus === 'not_found';
-  const buttons = needsSetup ? ['Connect Brain', 'Show Logs'] : ['Show Logs'];
+  const buttons = server.art === 'unbrauchbar' ? [ADRESSE_KNOPF, 'Show Logs']
+    : needsSetup ? ['Connect Brain', 'Show Logs'] : ['Show Logs'];
   const choice = await vscode.window.showWarningMessage(
     `Cachly Brain Doctor found ${failed.length} problem(s): ${failed.map((f) => f.label).join(', ')}.`,
     ...buttons,
   );
   if (choice === 'Connect Brain') { void vscode.commands.executeCommand('cachly.setup'); }
+  else if (choice === ADRESSE_KNOPF) { void vscode.commands.executeCommand('workbench.action.openSettings', 'cachly.apiUrl'); }
   else if (choice === 'Show Logs') { ch.show(true); }
 }
 
@@ -1540,11 +1677,18 @@ function registerChatParticipant(context: vscode.ExtensionContext): void {
   }
 
   const handler: vscode.ChatRequestHandler = async (request, _ctx, stream, _token) => {
+    if (neueAdresseTimer) uebernimmNeueAdresse();
     const config = vscode.workspace.getConfiguration('cachly');
     const apiKey = config.get<string>('apiKey', '');
     const instanceId = await getEffectiveInstanceId();
-    const baseUrl = apiBaseUrl(config);
+    const server = serverAdresse(config);
+    const baseUrl = server.url;
 
+    if (server.art === 'unbrauchbar') {
+      stream.markdown(`⚠️ ${adressHinweis(server.grund)}`);
+      stream.button({ command: 'workbench.action.openSettings', title: ADRESSE_KNOPF, arguments: ['cachly.apiUrl'] });
+      return {};
+    }
     if (!apiKey || !instanceId) {
       stream.markdown('🧠 Your Brain isn\'t connected yet. ');
       stream.button({ command: 'cachly.setup', title: 'Connect Brain' });
@@ -1775,6 +1919,8 @@ async function saveLessonCommand(prefillTopic?: string, prefillWhatWorked?: stri
     if (brainWeg) {
       // Das Brain ist geloescht, der Schluessel gilt noch. Die Lektion liegt schon in der Warteschlange.
       await behandleBrainWeg(baseUrl, apiKey, instanceId, `Lesson kept on this computer (${queue.length} total). `, weggrund);
+    } else if (adresseUnbrauchbar()) {
+      vscode.window.setStatusBarMessage(`$(brain) cachly: lesson kept on this computer (${queue.length} total)`, 8000);
     } else if (nurLesen) {
       meldeNurLesen(apiKey, queue.length);
     } else if (abgelehnt) {
@@ -2402,6 +2548,7 @@ const ANMELDUNG_ENDE: Record<string, string> = {
 };
 
 export async function setupAICommand(optionen?: { neuAnmelden?: boolean }) {
+  if (adresseUnbrauchbar()) return;
   const config = vscode.workspace.getConfiguration('cachly');
   const BASE_URL = apiBaseUrl(config);
 
@@ -2646,6 +2793,7 @@ async function linkAccountCommand() {
     );
     return;
   }
+  if (adresseUnbrauchbar() || adresse.art === 'unbrauchbar') return;
   const BASE_URL = adresse.url;
 
   const quelle = pruefeSchluesselQuelle(config.inspect<string>('apiKey'));
@@ -2940,6 +3088,7 @@ async function zeigeAbweisung(grund: SchluesselGrund): Promise<void> {
 
 /** Knopf in Statuszeile und Panel: die Hilfe zum aktuellen Grund noch einmal zeigen. */
 async function behebeVerbindung(): Promise<void> {
+  if (adresseUnbrauchbar()) return;
   const health = await fetchBrainHealth();
   if (health.abweisung) await zeigeAbweisung(health.abweisung);
   else await updateStatusBar();
@@ -3171,8 +3320,12 @@ let projektdateienLaufen: Promise<unknown> = Promise.resolve();
  * geloeschte Brain ersetzt wurde. Wurde er zuletzt fertig, blieb das Projekt am geloeschten Brain haengen.
  */
 export function writeWorkspaceFiles(baseUrl: string, apiKey: string, instanceId: string): Promise<CopilotAnbindung | undefined> {
-  const lauf = projektdateienLaufen.then(() =>
-    schreibeProjektdateien(baseUrl, apiKey, ersetzteKennungen.get(instanceId) ?? instanceId));
+  return nacheinander(() => schreibeProjektdateien(baseUrl, apiKey, ersetzteKennungen.get(instanceId) ?? instanceId));
+}
+
+/** Alles, was Projektdateien schreibt, laeuft hier hintereinander. Nie von innen darauf warten: Es haengt sich an. */
+function nacheinander<T>(arbeit: () => Promise<T>): Promise<T> {
+  const lauf = projektdateienLaufen.then(arbeit);
   projektdateienLaufen = lauf.catch(() => undefined);
   return lauf;
 }
@@ -3180,6 +3333,11 @@ export function writeWorkspaceFiles(baseUrl: string, apiKey: string, instanceId:
 async function schreibeProjektdateien(baseUrl: string, apiKey: string, instanceId: string): Promise<CopilotAnbindung | undefined> {
   if (!INSTANZ_ID_MUSTER.test(instanceId)) {
     log('writeWorkspaceFiles: rejected invalid instanceId');
+    return { weg: 'kein-ordner' };
+  }
+  const server = leseServerAdresse(baseUrl);
+  if (server.art === 'unbrauchbar') {
+    log('writeWorkspaceFiles: no usable server address, nothing written');
     return { weg: 'kein-ordner' };
   }
   const activeFile = vscode.window.activeTextEditor?.document.uri.fsPath
@@ -3352,7 +3510,7 @@ async function schreibeProjektdateien(baseUrl: string, apiKey: string, instanceI
   // commit into the brain. Mirrors the MCP autopilot so VS-Code-only users get
   // ambient learning too. Best-effort, idempotent, preserves existing hooks.
   // Ohne Schluessel: `cls-ingest` findet ihn selbst im Heimordner.
-  await installiereClsHook(targetRoot, instanceId, log);
+  await installiereClsHook(targetRoot, instanceId, log, baseUrl);
 
   // .claude/hooks + settings.json — Ambient Recall (push-based memory) for
   // users who also run Claude Code in this workspace. Mirrors the MCP `init`
@@ -3365,11 +3523,15 @@ async function schreibeProjektdateien(baseUrl: string, apiKey: string, instanceI
 
   // CI scaffold — auto-detect GitHub vs GitLab from the origin remote and write
   // the matching config (GitHub Action workflow or GitLab include). Idempotent.
-  await writeCiConfig(targetRoot, instanceId);
+  await writeCiConfig(targetRoot, instanceId, server);
 
   const m = extensionContext.globalState.get<Record<string, string>>('gitRootInstanceMap', {});
   m[targetRoot] = instanceId;
   void extensionContext.globalState.update('gitRootInstanceMap', m);
+
+  // Was schon vorher im Projekt lag und oben nicht neu geschrieben wurde: CI-Dateien, Hooks anderer Editoren.
+  await zieheProjekteNach([targetRoot], server, apiKey, { instanceId });
+  if (server.art === 'eigen') nativeMcpHandle?.refresh();
 
   // Ein neues Brain ist leer: die Git-Geschichte dieses Projekts einlesen (lib/startwissen.ts).
   void startwissenAnstossen({ ordner: targetRoot, apiKey, instanceId, apiUrl: baseUrl });
@@ -3402,6 +3564,8 @@ async function schluesselInsHeim(apiKey: string, instanceId: string, erzwingen =
   const ergebnis = await legeSchluesselImHeimAb({ apiKey, instanceId, darfErsetzen: darfHeimSchluesselErsetzen, erzwingen });
   if (ergebnis.zustand === 'geschrieben' || ergebnis.zustand === 'unveraendert') {
     void extensionContext.globalState.update(HEIM_SCHLUESSEL_STAND, schluesselFingerabdruck(apiKey));
+    // Hooks lesen ihn dort: Wer bisher keinen fand, sendet ab jetzt. Angehaengt, nicht abgewartet.
+    if (ergebnis.zustand === 'geschrieben') void gleicheServerAb('home key');
   } else if (ergebnis.zustand === 'konflikt') {
     log('credentials.json holds a different key — left alone');
     frageNachHeimKonflikt(apiKey, instanceId);
@@ -3424,7 +3588,7 @@ function frageNachHeimKonflikt(apiKey: string, instanceId: string): void {
       if (wahl !== HEIM_KONFLIKT_ERSETZEN) return;
       const r = await schluesselInsHeim(apiKey, instanceId, true);
       if (r && (r.zustand === 'geschrieben' || r.zustand === 'unveraendert')) {
-        await bereinigeProjektAltbestand('konflikt');
+        await nacheinander(() => bereinigeProjektAltbestand('konflikt'));
       }
     });
 }
@@ -3458,6 +3622,129 @@ async function buendelImProjektAuffrischen(): Promise<void> {
   }
 }
 
+/** Was in einen vorhandenen Hook gehoert: beim Server von cachly nichts, dann bleibt eine Adresse, die schon dort steht. */
+function hookServer(server: ServerAdresse): string | undefined {
+  return server.art === 'standard' ? undefined : server.url;
+}
+
+/** Nennt nur das Projekt in diesem Fenster einen eigenen Server, bleibt alles andere auf dem Rechner, wie es ist. */
+function giltNurHier(server: ServerAdresse): boolean {
+  return server.art === 'unbrauchbar' && server.grund === 'nur-im-projekt';
+}
+
+/** Texte, die in dieser Sitzung schon gemeldet wurden: derselbe kommt nur einmal. */
+const gemeldeterNachzug = new Set<string>();
+
+/**
+ * Traegt den Server in alles ein, was in diesen Ordnern ohne die Erweiterung laeuft (lib/serverNachziehen.ts).
+ * Nur in der Schlange rufen (nacheinander): Es liest und schreibt dieselben Dateien wie die Einrichtung.
+ *
+ * `offen` sind die Projekte dieses Fensters; ihr Brain steht in ihren Einstellungen. Bei `weitere` zaehlen nur
+ * der Schluessel und das Brain dieser Erweiterung: Dort sieht der Mensch gerade nicht hin.
+ */
+async function zieheProjekteNach(
+  offen: string[], server: ServerAdresse, apiKey: string,
+  { instanceId = '', weitere = [], beimStart = false }: { instanceId?: string; weitere?: string[]; beimStart?: boolean } = {},
+): Promise<void> {
+  if (!vscode.workspace.isTrusted) return;
+  try {
+    const karte = extensionContext.globalState.get<Record<string, string>>('gitRootInstanceMap', {});
+    const stufen = vscode.workspace.getConfiguration('cachly').inspect<string>('instanceId');
+    const eigene = [instanceId, stufen?.globalValue];
+    const heim = os.homedir();
+    const programm = programmName(vscode.env.appName);
+    const ergebnis = await zieheServerNach({
+      ordner: [...offen, ...weitere],
+      server,
+      instanzen: (o) => (o !== undefined && offen.includes(o) ? [...eigene, stufen?.workspaceValue, karte[o], instanzAusProjekt(o)] : eigene)
+        .map(validInstanceIdOrEmpty),
+      eigenerSchluessel: apiKey,
+      heimSchluessel: await liesHeimSchluessel(),
+      weitereMcpDateien: giltNurHier(server) ? []
+        : programm === 'cursor' ? [path.join(heim, '.cursor', 'mcp.json')]
+          : programm === 'windsurf' ? [windsurfMcpPfad(heim)] : [],
+      log,
+    });
+    if (ergebnis.umgestellt.length + ergebnis.angepasst.length + ergebnis.offen.length === 0) return;
+    log(`server address in project files: ${server.art === 'unbrauchbar' ? 'blocked' : server.url}`, ergebnis);
+
+    // Auch im Ruhemodus: Der Schluessel kann schon an einen anderen Server gegangen sein. Bei einer unbrauchbaren Adresse
+    // nur beim Start: Spaeter hat der Mensch sie gerade erst eingetragen, und bis dahin war cachly der richtige Server.
+    const text = server.art === 'eigen' || beimStart ? nachzugText(server, ergebnis, offen) : '';
+    if (!text || gemeldeterNachzug.has(text)) return;
+    gemeldeterNachzug.add(text);
+    void vscode.window.showWarningMessage(`🧠 cachly: ${text}`, 'Show files').then((wahl) => {
+      if (wahl === 'Show files') getOutputChannel().show(true);
+    });
+  } catch (e) {
+    log('server address check failed (non-critical)', (e as Error).message);
+  }
+}
+
+/** Das Brain aus .vscode/settings.json des Ordners. */
+function instanzAusProjekt(ordner: string): unknown {
+  try {
+    return parseJsonc(fs.readFileSync(path.join(ordner, '.vscode', 'settings.json'), 'utf8'))['cachly.instanceId'];
+  } catch {
+    return undefined;
+  }
+}
+
+/** Ordner, die in dieser Sitzung schon auf dem eingestellten Server sind. */
+const abgeglichen = new Set<string>();
+
+/** Womit alle bekannten Projekte zuletzt abgeglichen wurden: Server und Schluessel (nur Fingerabdruecke). */
+const ABGLEICH_STAND = 'cachly.serverAbgleich';
+
+/**
+ * Bringt die Projekte auf den eingestellten Server: beim Start, nach einer neuen Einstellung und wenn ein
+ * Projekt dazukommt. Bei einem neuen Server oder Schluessel auch die, die diese Erweiterung frueher
+ * eingerichtet hat und die gerade nicht offen sind: Claude Code laeuft dort auch ohne VS Code.
+ */
+function gleicheServerAb(ausloeser: string): Promise<void> {
+  return nacheinander(async () => {
+    if (neueAdresseTimer) return; // kommt mit der neuen Adresse
+    const config = vscode.workspace.getConfiguration('cachly');
+    const server = serverAdresse(config);
+    const apiKey = config.get<string>('apiKey', '').trim();
+    const offen = await projektOrdner();
+
+    const heim = await liesHeimSchluessel();
+    const stand = JSON.stringify([server.url, ...[apiKey, heim].map((k) => (k ? schluesselFingerabdruck(k) : ''))]);
+    const zuletzt = extensionContext.globalState.get<string>(ABGLEICH_STAND);
+    const neu = !giltNurHier(server) && (zuletzt === undefined ? server.art !== 'standard' : zuletzt !== stand);
+    const weitere = neu ? await andereProjekte(offen) : [];
+
+    log(`server address check (${ausloeser}): ${server.art}, ${offen.length + weitere.length} project(s)`);
+    await zieheProjekteNach(offen, server, apiKey, { weitere, beimStart: ausloeser === 'start' });
+    for (const o of offen) abgeglichen.add(o);
+    if (neu) await extensionContext.globalState.update(ABGLEICH_STAND, stand);
+  });
+}
+
+/** Projekte, die diese Erweiterung kennt und die gerade nicht offen sind. Ein Laufwerk, das nicht antwortet, haelt nichts auf. */
+async function andereProjekte(offen: string[]): Promise<string[]> {
+  const aus: string[] = [];
+  for (const o of Object.keys(extensionContext.globalState.get<Record<string, string>>('gitRootInstanceMap', {}))) {
+    if (offen.includes(o)) continue;
+    let frist: NodeJS.Timeout | undefined;
+    const da = await Promise.race([
+      fs.promises.access(o).then(() => true, () => false),
+      new Promise<boolean>((r) => { frist = setTimeout(() => r(false), 2000); }),
+    ]);
+    clearTimeout(frist);
+    if (da) aus.push(o);
+  }
+  return aus;
+}
+
+/** Eine Datei aus einem Repository, das in diesem Fenster noch nicht dran war. */
+async function gleicheNeuesProjektAb(datei: vscode.Uri | undefined): Promise<void> {
+  if (datei?.scheme !== 'file') return;
+  const wurzel = await findGitRoot(datei.fsPath);
+  if (wurzel && !abgeglichen.has(wurzel)) await gleicheServerAb('new project');
+}
+
 /**
  * Altbestand: Schluessel, die eine aeltere Fassung der Erweiterung in die
  * Projektdateien geschrieben hat (.mcp.json, .claude/hooks, .git/hooks), kommen
@@ -3476,6 +3763,7 @@ async function bereinigeProjektAltbestand(ausloeser: string, ordner?: string[], 
       eigenerSchluessel: isValidApiKey(eigener) ? eigener : '',
       instanceId: instanceId || undefined,
       buendelQuelle: buendelPfad(),
+      apiUrl: hookServer(serverAdresse(config)),
       darfErsetzen: darfHeimSchluesselErsetzen,
       log,
     });
@@ -3522,7 +3810,9 @@ const CI_BRAIN_MARKER = 'cachly-brain';
  * Idempotent and non-destructive: never overwrites an existing cachly CI file,
  * and for GitLab only appends our include once (marker-guarded). Best-effort.
  */
-async function writeCiConfig(targetRoot: string, instanceId: string): Promise<void> {
+async function writeCiConfig(targetRoot: string, instanceId: string, server: ServerAdresse): Promise<void> {
+  // Ohne `api-url` sendet die CI den Schluessel und den Text jedes Pull Requests an api.cachly.dev.
+  const mitServer = (text: string) => (server.art === 'eigen' ? setzeInCi(text, server.url, () => true) : text);
   try {
     const host = await detectGitRemoteHost(targetRoot);
     if (!host) return;
@@ -3532,7 +3822,7 @@ async function writeCiConfig(targetRoot: string, instanceId: string): Promise<vo
       const wfPath = path.join(wfDir, 'cachly.yml');
       if (fs.existsSync(wfPath)) return; // don't clobber an existing workflow
       await fs.promises.mkdir(wfDir, { recursive: true });
-      await fs.promises.writeFile(wfPath, buildGithubWorkflow(instanceId), 'utf8');
+      await fs.promises.writeFile(wfPath, mitServer(buildGithubWorkflow(instanceId)), 'utf8');
       log('Wrote .github/workflows/cachly.yml');
       return;
     }
@@ -3542,7 +3832,7 @@ async function writeCiConfig(targetRoot: string, instanceId: string): Promise<vo
     let existing = '';
     try { existing = await fs.promises.readFile(ciPath, 'utf8'); } catch { /* new file */ }
     if (existing.includes(CI_BRAIN_MARKER)) return; // already wired
-    const block = buildGitlabInclude(instanceId);
+    const block = mitServer(buildGitlabInclude(instanceId));
     const merged = existing.trim().length > 0 ? existing.trimEnd() + '\n\n' + block : block;
     await fs.promises.writeFile(ciPath, merged, 'utf8');
     log('Wired Cachly Brain into .gitlab-ci.yml');
@@ -3717,11 +4007,22 @@ class CachlyCodeLensProvider implements vscode.CodeLensProvider {
 
 // ── HTTP helpers ──────────────────────────────────────────────────────────────
 
+/**
+ * Der Weg ins Netz, den jede Anfrage dieser Datei nimmt. Eine Adresse ohne http(s) wird nie
+ * gesendet: Ist `cachly.apiUrl` unbrauchbar, endet hier jede Anfrage, auch eine vergessene.
+ */
+function transport(url: string): typeof https | typeof http {
+  const { protocol } = new URL(url);
+  if (protocol === 'https:') return https;
+  if (protocol === 'http:') return http;
+  throw new Error('the server address in "cachly.apiUrl" is not usable, nothing was sent');
+}
+
 function httpPostForm(url: string, params: Record<string, string>): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const body = Object.entries(params)
       .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
-    const mod = new URL(url).protocol === 'https:' ? https : http;
+    const mod = transport(url);
     const req = mod.request(url, {
       method: 'POST',
       headers: {
@@ -3811,7 +4112,7 @@ function userAgent(): string {
 
 function apiGet(url: string, apiKey: string): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const mod = new URL(url).protocol === 'https:' ? https : http;
+    const mod = transport(url);
     const req = mod.get(url, {
       headers: { 'Authorization': `Bearer ${apiKey}`, 'Accept': 'application/json', 'User-Agent': userAgent() },
       timeout: 5000,
@@ -3833,7 +4134,7 @@ function apiGet(url: string, apiKey: string): Promise<unknown> {
 
 function apiPost(url: string, apiKey: string, body: Record<string, unknown>): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const mod = new URL(url).protocol === 'https:' ? https : http;
+    const mod = transport(url);
     const payload = JSON.stringify(body);
     const req = mod.request(url, {
       method: 'POST',
@@ -3869,7 +4170,7 @@ function apiPost(url: string, apiKey: string, body: Record<string, unknown>): Pr
  * Bei einem Formular-Koerper kommt der Content-Type aus den Koepfen.
  */
 const httpPost: Post = (url, headers, body) => new Promise((resolve, reject) => {
-  const mod = new URL(url).protocol === 'https:' ? https : http;
+  const mod = transport(url);
   const req = mod.request(url, {
     method: 'POST',
     headers: { 'User-Agent': userAgent(), Accept: 'application/json', ...headers, 'Content-Length': Buffer.byteLength(body) },
@@ -3893,7 +4194,7 @@ const httpPost: Post = (url, headers, body) => new Promise((resolve, reject) => 
 
 /** GET mit Status, Gegenstueck zu httpPost. */
 const httpGet: Get = (url, headers) => new Promise((resolve, reject) => {
-  const mod = new URL(url).protocol === 'https:' ? https : http;
+  const mod = transport(url);
   const req = mod.get(url, { headers: { 'User-Agent': userAgent(), ...headers }, timeout: 10_000 }, (res) => {
     let data = '';
     res.on('data', (c) => data += c);
@@ -3981,7 +4282,11 @@ function meldeAnbindung(copilot: CopilotAnbindung | undefined, apiKey: string, i
 
 /** Der Satz nach dem Einrichten, passend zum Programm. */
 function anbindungsSatz(copilot: CopilotAnbindung | undefined): string {
-  if (cursorAnbindung) return "Cursor's Agent talks to the cachly server directly.";
+  if (cursorAnbindung) {
+    return serverAdresse().art === 'eigen'
+      ? "Cursor's Agent starts the cachly tools on this computer, and they talk to your server."
+      : "Cursor's Agent talks to the cachly server directly.";
+  }
   if (windsurfStand === 'geschrieben' || windsurfStand === 'schon-da') return 'Restart Windsurf to load the cachly tools.';
   if (windsurfStand === 'kaputt') return 'Your Windsurf mcp_config.json could not be read, so it was not changed.';
   return verbindungsSatz(copilot);
@@ -4002,7 +4307,7 @@ function hatEigenenCursorEintrag(): boolean {
 /** POST without authentication — used for device flow (no API key yet). */
 function apiPostAnon(url: string, body: Record<string, unknown>, key = '', signal?: AbortSignal): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const mod = new URL(url).protocol === 'https:' ? https : http;
+    const mod = transport(url);
     const payload = JSON.stringify(body);
     const req = mod.request(url, {
       method: 'POST',
@@ -4025,6 +4330,7 @@ function apiPostAnon(url: string, body: Record<string, unknown>, key = '', signa
 // ── WebView panels ────────────────────────────────────────────────────────────
 
 async function showBrainHealthPanel() {
+  if (adresseUnbrauchbar()) return;
   const health = await fetchBrainHealth();
   lastHealth = health;
   trackVSCodeEvent('vscode_brain_panel_opened', { once: true });
@@ -4473,6 +4779,7 @@ async function checkMcpSetupAndNudge(context: vscode.ExtensionContext): Promise<
   const config = vscode.workspace.getConfiguration('cachly');
   const apiKey = config.get<string>('apiKey', '');
   if (!isValidApiKey(apiKey)) return; // Brain not connected (or key malformed) — let auto-onboarding handle it
+  if (serverAdresse(config).art === 'unbrauchbar') return; // der naechste Start holt es nach
 
   const nudgeShown = context.globalState.get<boolean>('mcpNudgeShown', false);
   if (nudgeShown) return;
@@ -4586,6 +4893,7 @@ async function startwissenAnstossen(
   const instanceId = vorgabe?.instanceId ?? await getEffectiveInstanceId();
   const ordner = vorgabe?.ordner ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   if (!isValidApiKey(apiKey) || !instanceId || !ordner) return;
+  if (!vorgabe && serverAdresse(config).art === 'unbrauchbar') return; // zaehlt sonst als Versuch
   const schluessel = startwissenSchluessel(instanceId);
   const versuche = extensionContext.globalState.get<number>(schluessel);
   if (!startwissenFaellig(versuche)) return;
@@ -4780,6 +5088,7 @@ async function recallForFileCommand(): Promise<void> {
   }
   // Guard against a malformed key that passes the truthy check but would 401 at the API.
   if (!isValidApiKey(apiKey)) return;
+  if (adresseUnbrauchbar()) return;
 
   const editor = vscode.window.activeTextEditor;
   const fileName = editor ? path.basename(editor.document.fileName) : '';
@@ -5078,8 +5387,9 @@ async function pruefeProjektSpeicherJetzt(): Promise<ProjektSpeicherStand | unde
       const instanceId = await getEffectiveInstanceId();
       const projekt = await aktivesProjekt();
       const datei = vscode.window.activeTextEditor?.document.fileName;
-      const stand = await pruefeProjektSpeicher({
-        baseUrl: apiBaseUrl(cfg),
+      const server = serverAdresse(cfg);
+      const stand = server.art === 'unbrauchbar' ? STAND_OHNE_ADRESSE : await pruefeProjektSpeicher({
+        baseUrl: server.url,
         apiKey,
         instanceId,
         projekt,
@@ -5112,6 +5422,7 @@ async function pruefeProjektSpeicherJetzt(): Promise<ProjektSpeicherStand | unde
  * aus und prueft danach erneut. Kein manuelles Debuggen.
  */
 async function repariereProjektSpeicher(): Promise<void> {
+  if (adresseUnbrauchbar()) return;
   const stand = projektSpeicherStand ?? await pruefeProjektSpeicherJetzt();
   const reparatur = stand ? reparaturFuer(stand) : 'erneut';
   log('project memory repair', reparatur ?? 'none');
@@ -5258,10 +5569,14 @@ function initSidebarAndNativeMcp(context: vscode.ExtensionContext): void {
   cursorAnbindung = undefined;
   windsurfStand = undefined;
   if (cfg.get<boolean>('remoteMcpProvider', true)) {
-    const serverSpec = () => {
+    const serverSpec = (): McpSpec | null => {
       const c = vscode.workspace.getConfiguration('cachly');
       const id = c.get<string>('instanceId', '').trim() || lastResolvedInstanceId;
-      return buildRemoteMcpSpec(c.get<string>('apiKey', ''), id, extensionVersion);
+      const key = c.get<string>('apiKey', '');
+      const spec = buildMcpSpec(key, id, extensionVersion, serverAdresse(c));
+      // Der lokale Server liest den Schluessel im Heimordner. Dort muss er liegen, bevor er startet.
+      if (spec && istLokal(spec)) void schluesselInsHeim(key, id);
+      return spec;
     };
     // Cursor verwirft vscode.lm.registerMcpServerDefinitionProvider mit einer
     // Warnung und hat dafuer eine eigene Schnittstelle (lib/cursorMcp.ts).
@@ -5272,25 +5587,27 @@ function initSidebarAndNativeMcp(context: vscode.ExtensionContext): void {
       context.subscriptions.push(cursor);
       log('Cursor MCP', cursor.zustand());
     } else {
-      nativeMcpHandle = registerNativeMcpProvider(vscode, serverSpec);
+      nativeMcpHandle = registerNativeMcpProvider(vscode, () => {
+        const spec = serverSpec();
+        // Eigener Server: Copilot liest den lokalen Server oft schon aus der Projektdatei. Kein zweiter Prozess.
+        return spec && istLokal(spec) && copilotLiestProjektdatei() ? null : spec;
+      });
       if (nativeMcpHandle.registered) {
-        log('Native VS Code MCP Server Definition Provider registered (https://mcp.cachly.dev/mcp)');
+        log('Native VS Code MCP Server Definition Provider registered');
         context.subscriptions.push(nativeMcpHandle);
       }
     }
   }
+}
 
-  context.subscriptions.push(
-    vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('cachly')) {
-        // Schluessel oder Projekt-ID geaendert: der alte Stand gilt nicht mehr.
-        projektSpeicherStand = undefined;
-        nativeMcpHandle?.refresh();
-        cursorAnbindung?.refresh();
-        refreshSidebars();
-      }
-    }),
-  );
+/** Steht der cachly-Server schon in einer Datei, die Copilot in diesem Fenster liest? */
+function copilotLiestProjektdatei(): boolean {
+  const lies = (datei: string): string | undefined => {
+    try { return fs.readFileSync(datei, 'utf8'); } catch { return undefined; }
+  };
+  return (vscode.workspace.workspaceFolders ?? []).some(({ uri }) =>
+    hatCachlyEintrag(lies(path.join(uri.fsPath, '.vscode', 'mcp.json')))
+    || (liestWurzelMcpJson(vscode.version) && hatCachlyMcpEintrag(lies(path.join(uri.fsPath, '.mcp.json')))));
 }
 
 function scanDocumentForRuleAudit(doc: vscode.TextDocument): RuleAuditFinding[] {
@@ -5464,6 +5781,8 @@ async function saveSelectionAsLessonCommand(): Promise<void> {
     const queue = extensionContext.globalState.get<OfflineLesson[]>(OFFLINE_QUEUE_KEY, []);
     if (istAbgelehnt(err) && (err as HttpError).status === 404) {
       await behandleBrainWeg(base, apiKey, instanceId, `Lesson kept on this computer (${queue.length} total). `, grundAusFehler(err));
+    } else if (adresseUnbrauchbar()) {
+      vscode.window.setStatusBarMessage(`$(brain) cachly: lesson kept on this computer (${queue.length} total)`, 8000);
     } else if (istNurLesen(err)) {
       meldeNurLesen(apiKey, queue.length);
     } else if (istAbgelehnt(err)) {
@@ -5489,6 +5808,8 @@ async function importFromGitCommand(): Promise<void> {
     });
     return;
   }
+
+  if (adresseUnbrauchbar()) return;
 
   const buendel = extensionContext ? buendelPfad() : '';
   if (!buendel || !fs.existsSync(buendel)) {
@@ -5533,8 +5854,10 @@ async function importFromGitCommand(): Promise<void> {
 }
 
 async function inviteTeammateCommand(): Promise<void> {
+  if (adresseUnbrauchbar()) return;
   const instanceId = (await getEffectiveInstanceId()).trim();
-  const cmd = buildTeamJoinCommand(instanceId);
+  const server = serverAdresse();
+  const cmd = buildTeamJoinCommand(instanceId, server.art === 'eigen' ? server.url : undefined);
   if (vscode.env?.clipboard?.writeText) {
     await vscode.env.clipboard.writeText(cmd);
   }

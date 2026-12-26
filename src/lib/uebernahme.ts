@@ -20,7 +20,7 @@
 // Account" in so einem Ordner wuerde sonst das Brain des Fremden in dein
 // Konto ziehen.
 
-import { DEFAULT_API_URL, normalizeBaseUrl } from './config';
+import { leseServerAdresse, type AdressGrund } from './serverAdresse';
 
 export const KEYCLOAK_BASIS = 'https://auth.cachly.dev/realms/cachly/protocol/openid-connect';
 export const CLI_CLIENT = 'cachly-cli';
@@ -62,18 +62,23 @@ export function pruefeSchluesselQuelle(q: SchluesselQuellen | undefined): Quelle
   return { art: 'konto' };
 }
 
-export type AdressUrteil = { art: 'ok'; url: string } | { art: 'arbeitsbereich' };
+export type AdressUrteil =
+  | { art: 'ok'; url: string }
+  | { art: 'arbeitsbereich' }
+  | { art: 'unbrauchbar'; grund: AdressGrund };
 
 /**
  * Die API-Adresse fuer Link Account. Auch cachly.apiUrl ist eine
  * Fenster-Einstellung: Ein fremdes Repository koennte sie umbiegen, und das
  * Anmelde-Token ginge an seinen Server. Darum nur die Benutzer-Einstellung
  * oder die cachly-Adresse; steht im Arbeitsbereich eine, wird abgelehnt.
+ * Eine unbrauchbare Adresse bricht ab, statt an api.cachly.dev zu gehen.
  */
-export function pruefeApiAdresse(q: SchluesselQuellen | undefined, standard = DEFAULT_API_URL): AdressUrteil {
+export function pruefeApiAdresse(q: SchluesselQuellen | undefined): AdressUrteil {
   const leer = (v: string | undefined) => !v || !v.trim();
   if (!leer(q?.workspaceFolderValue) || !leer(q?.workspaceValue)) return { art: 'arbeitsbereich' };
-  return { art: 'ok', url: normalizeBaseUrl(q?.globalValue, standard) };
+  const server = leseServerAdresse(q?.globalValue);
+  return server.art === 'unbrauchbar' ? { art: 'unbrauchbar', grund: server.grund } : { art: 'ok', url: server.url };
 }
 
 // ── Anmeldung: Keycloak-Geraete-Anmeldung (RFC 8628) ─────────────────────────

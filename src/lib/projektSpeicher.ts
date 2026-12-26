@@ -29,6 +29,8 @@ export type KontoStand =
   | { art: 'ok' }
   | { art: 'fehlt' }
   | { art: 'abgewiesen'; grund: Abweisung }
+  /** `cachly.apiUrl` ist unbrauchbar: Es wurde nichts gefragt (lib/serverAdresse.ts). */
+  | { art: 'adresse' }
   | { art: 'fehler' };
 
 export type ProjektStand =
@@ -58,7 +60,12 @@ export interface ProjektSpeicherStand {
   recall: RecallStand;
 }
 
-export type Reparatur = 'anmelden' | 'kennung' | 'ordner' | 'mcp' | 'erneut';
+/** Der Stand, solange die Server-Adresse unbrauchbar ist. */
+export const STAND_OHNE_ADRESSE: ProjektSpeicherStand = {
+  konto: { art: 'adresse' }, projekt: { art: 'offen' }, recall: { art: 'offen' },
+};
+
+export type Reparatur = 'anmelden' | 'adresse' | 'kennung' | 'ordner' | 'mcp' | 'erneut';
 
 export interface ProjektInfo {
   /** Erster Arbeitsbereichsordner (absoluter Pfad), falls einer offen ist. */
@@ -213,6 +220,7 @@ export function reparaturFuer(s: ProjektSpeicherStand): Reparatur | undefined {
   switch (s.konto.art) {
     case 'fehlt': return 'anmelden';
     case 'abgewiesen': return s.konto.grund === 'instance_mismatch' ? 'kennung' : 'anmelden';
+    case 'adresse': return 'adresse';
     case 'fehler': return 'erneut';
     default: break;
   }
@@ -227,6 +235,7 @@ export function reparaturFuer(s: ProjektSpeicherStand): Reparatur | undefined {
 
 const REPARATUR_TEXT: Record<Reparatur, string> = {
   anmelden: 'signs you in again and reconnects this project',
+  adresse: 'opens the setting with your server address',
   kennung: 'switches this project to the Brain of your key',
   ordner: 'opens a project folder',
   mcp: 'writes the MCP config so your AI agent can reach the Brain',
@@ -246,6 +255,7 @@ function kontoKnoten(k: KontoStand): SidebarNode {
     case 'ok': return { ...basis, description: 'key checked', icon: 'pass' };
     case 'fehlt': return { ...basis, description: 'not signed in', icon: 'error' };
     case 'abgewiesen': return { ...basis, description: `key rejected (${k.grund})`, icon: 'error' };
+    case 'adresse': return { ...basis, description: 'server address not usable', icon: 'error' };
     case 'fehler': return { ...basis, description: 'server not reachable', icon: 'error' };
   }
 }

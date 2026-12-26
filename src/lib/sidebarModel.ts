@@ -20,10 +20,15 @@ export interface SidebarNode {
   icon?: 'error' | 'warning' | 'pass' | 'book' | 'sparkle' | 'plug' | 'git' | 'people' | 'shield' | 'pulse' | 'circle' | 'sync';
 }
 
-export function buildTeamJoinCommand(instanceId: string | undefined): string {
+/**
+ * Der Befehl fuer Kollegen. Bei einem eigenen Server steht seine Adresse darin: `join` kennt keine
+ * und ginge zu api.cachly.dev, samt dem Schluessel, der auf dem Rechner des Kollegen liegt.
+ */
+export function buildTeamJoinCommand(instanceId: string | undefined, eigenerServer?: string): string {
   const id = (instanceId ?? '').trim();
-  if (!id) return 'npx -y @cachly-dev/mcp-server@latest autopilot';
-  return `npx -y @cachly-dev/mcp-server@latest join ${id}`;
+  const paket = 'npx -y @cachly-dev/mcp-server@latest';
+  if (eigenerServer) return `${paket} autopilot${id ? ` --instance-id ${id}` : ''} --api-url ${eigenerServer}`;
+  return id ? `${paket} join ${id}` : `${paket} autopilot`;
 }
 
 export function severityIcon(severity?: string, outcome?: string): SidebarNode['icon'] {

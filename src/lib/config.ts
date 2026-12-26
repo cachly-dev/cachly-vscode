@@ -25,29 +25,6 @@ export function normalizeBaseUrl(
   return (v || fallback).replace(/\/+$/, '');
 }
 
-/**
- * Validate and normalize an API base URL for authenticated requests.
- * Allows https:// anywhere and http:// only on loopback (localhost, 127.0.0.1, [::1])
- * for local development/tests. Any other scheme or malformed URL falls back to DEFAULT_API_URL.
- */
-export function normalizeSafeApiUrl(
-  raw: string | undefined | null,
-  fallback: string = DEFAULT_API_URL,
-): string {
-  const candidate = normalizeBaseUrl(raw, fallback);
-  try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol === 'https:') return candidate;
-    if (
-      parsed.protocol === 'http:' &&
-      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]')
-    ) {
-      return candidate;
-    }
-  } catch { /* fall through to default */ }
-  return normalizeBaseUrl(fallback, DEFAULT_API_URL);
-}
-
 export interface InstanceIdSources {
   /** cachly.instanceId at the user/global scope. */
   global: string;
@@ -215,7 +192,7 @@ export function hatKommentare(text: string): boolean {
   return ohneKommentare(text).gefunden;
 }
 
-function ohneKommentare(text: string): { ohne: string; gefunden: boolean } {
+export function ohneKommentare(text: string): { ohne: string; gefunden: boolean } {
   let gefunden = false;
   const ohne = text.replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g, (_, s?: string) => {
     if (s === undefined) gefunden = true;

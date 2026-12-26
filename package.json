@@ -2,7 +2,7 @@
   "name": "cachly-brain",
   "displayName": "Cachly Brain",
   "description": "AI memory for Claude Code, Cursor, GitHub Copilot and every MCP client. Explain it once: cachly keeps your project's rules, decisions and fixed bugs, for you and your team. MCP memory hosted in the EU. Free plan; sign in once with GitHub, Google or e-mail.",
-  "version": "0.14.6",
+  "version": "0.14.7",
   "publisher": "cachly-dev",
   "icon": "images/logo.png",
   "galleryBanner": {
@@ -230,7 +230,9 @@
           "type": "string",
           "default": "https://api.cachly.dev",
           "scope": "application",
-          "description": "Cachly API base URL"
+          "pattern": "^\\s*(https?://\\S+)?\\s*$",
+          "patternErrorMessage": "The address has to start with https:// (http:// works only for localhost and private networks). Leave it empty for the cachly cloud.",
+          "description": "Address of the server that holds your Brain. Change it only if you run your own cachly server, for example https://brain.example.com. The extension, the hooks, the Git hook, the CI files and the MCP server then use this address instead of the cachly cloud. http:// works only for localhost and private networks. Only this user setting counts, not one in a project."
         },
         "cachly.refreshInterval": {
           "type": "number",
@@ -320,7 +322,7 @@
         "cachly.remoteMcpProvider": {
           "type": "boolean",
           "default": true,
-          "description": "Register the hosted EU MCP server (https://mcp.cachly.dev/mcp) directly with VS Code (Copilot Agent Mode) and Cursor, so no npx process has to start."
+          "description": "Give Copilot (Agent Mode) and Cursor the cachly tools without a config file. With the cachly cloud they use the hosted EU server (https://mcp.cachly.dev/mcp), so no npx process has to start. With your own server (cachly.apiUrl), a local MCP server starts with npx and talks only to your server."
         },
         "cachly.telemetry.enabled": {
           "type": "boolean",

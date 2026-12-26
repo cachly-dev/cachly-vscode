@@ -91,7 +91,7 @@ Open **Cachly Brain** right in the VS Code Activity Bar:
 - **For This File:** matching team lessons & active rule-audit alerts for your open tab
 - **Team Brain:** all lessons with author attribution, severity, and recall count
 - **Quick Actions:** 1-click **Import from Git History**, **Save Selection as Lesson** (also in editor right-click menu), **Invite Teammate (1-command join)**, and **Brain Doctor**
-- **Native MCP Server Provider (VS Code 1.99+ and Cursor):** registers `https://mcp.cachly.dev/mcp` directly with Copilot Agent Mode, and with Cursor's Agent through Cursor's own API, without npx, terminal commands or files added to your repo. In Windsurf the extension adds a `cachly` entry to `~/.codeium/windsurf/mcp_config.json`.
+- **Native MCP Server Provider (VS Code 1.99+ and Cursor):** registers `https://mcp.cachly.dev/mcp` directly with Copilot Agent Mode, and with Cursor's Agent through Cursor's own API, without npx, terminal commands or files added to your repo. With [your own server](#your-own-server) both start the MCP server on your computer instead. In Windsurf the extension adds a `cachly` entry to `~/.codeium/windsurf/mcp_config.json`.
 
 ### 🔍 Brain Health Panel
 One click reveals everything:
@@ -202,6 +202,7 @@ The local server (`.mcp.json` for Claude Code, Windsurf and every other tool) li
 |---------|---------|-------------|
 | `cachly.apiKey` | empty | API key from [cachly.dev](https://cachly.dev) (auto-set by `npx -y @cachly-dev/mcp-server@latest autopilot`) |
 | `cachly.instanceId` | empty | Brain instance ID (auto-set by `npx -y @cachly-dev/mcp-server@latest autopilot`) |
+| `cachly.apiUrl` | `https://api.cachly.dev` | Address of your own server, if you run one (see [Your own server](#your-own-server)) |
 | `cachly.refreshInterval` | `300` | Auto-refresh interval in seconds |
 | `cachly.quietMode` | `false` | Suppress proactive popups while keeping status bar and Brain panel active |
 | `cachly.ambientLearning` | `true` | Enable automatic pattern detection and lesson prompts |
@@ -209,6 +210,15 @@ The local server (`.mcp.json` for Claude Code, Windsurf and every other tool) li
 | `cachly.postfach.hinweis` | `true` | Notify when another AI tool or a teammate leaves a message for this editor (checked once a minute) |
 | `cachly.postfach.name` | empty | Inbox name this window reads. Empty: `copilot` in VS Code, `cursor` in Cursor, `windsurf` in Windsurf |
 | `cachly.telemetry.enabled` | `false` | Share usage statistics (see Privacy) |
+
+### Your own server
+
+You run cachly yourself? Set `cachly.apiUrl` in your user settings to its address, for example `https://brain.example.com`. The extension, the hooks for Claude Code and Copilot, the Git hook, the CI files and the MCP server then use this address instead of the cachly cloud.
+
+- **Projects that are already set up** switch to the new address by themselves.
+- **Only your user settings count.** If just a project, a workspace file or a dev container names the server, cachly sends nothing and asks you. Otherwise a cloned repository could redirect your API key.
+- **`http://`** works only for `localhost` and private networks, for example `http://192.168.1.20:8080`. If an address cannot work, cachly sends nothing and tells you.
+- **Other tools you connected with `npx`:** run the command again with your address: `npx -y @cachly-dev/mcp-server@latest autopilot --api-url https://brain.example.com`.
 
 ---
 
