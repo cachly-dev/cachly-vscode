@@ -19,18 +19,13 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
+import { heimordner } from './__fixtures__/fakeOs';
 import { alleDateien, dateienMit, FREMDER_GIT_HOOK, INSTANZ, legeAltprojektAn, SCHLUESSEL } from './lib/__fixtures__/altprojekt';
 import { ALTBESTAND_MELDUNG, VERTRAUEN_BEFEHL, VERTRAUEN_KNOPF } from './lib/vertrauen';
 
 vi.mock('vscode', () => import('./__fixtures__/fakeVscode'));
 // Der Heimordner ist im Test immer ein Temp-Ordner, nie der echte.
-vi.mock('os', async (importOriginal) => {
-  const orig = await importOriginal<typeof import('os')>();
-  const pfad = await import('path');
-  const homedir = () =>
-    (globalThis as { __CACHLY_TEST_HOME?: string }).__CACHLY_TEST_HOME ?? pfad.join(orig.tmpdir(), 'cachly-test-kein-heim');
-  return { ...orig, homedir, default: { ...orig, homedir } };
-});
+vi.mock('os', async (original) => (await import('./__fixtures__/fakeOs')).fakeOs(await original()));
 
 const ERWEITERUNG = fileURLToPath(new URL('..', import.meta.url));
 const PAKET = JSON.parse(fs.readFileSync(path.join(ERWEITERUNG, 'package.json'), 'utf8')) as {
@@ -153,12 +148,11 @@ beforeEach(() => {
   lernenHaelt = undefined;
   autoHaelt = undefined;
   heim = tmp('heim');
-  (globalThis as { __CACHLY_TEST_HOME?: string }).__CACHLY_TEST_HOME = heim;
+  heimordner.enterWith(heim);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
 });
 afterEach(() => {
   vi.useRealTimers();
-  delete (globalThis as { __CACHLY_TEST_HOME?: string }).__CACHLY_TEST_HOME;
   for (const p of aufraeumen.splice(0)) fs.rmSync(p, { recursive: true, force: true });
 });
 

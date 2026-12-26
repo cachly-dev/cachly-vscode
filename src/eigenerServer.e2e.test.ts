@@ -23,17 +23,12 @@ import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
+import { heimordner } from './__fixtures__/fakeOs';
 import { AMBIENT_SCRIPT_NAMES, HOOK_BUENDEL } from './lib/ambient';
 import { installiereAmbientHooks, installiereClsHook, installiereCopilotHooks } from './lib/projektHooks';
 
 vi.mock('vscode', () => import('./__fixtures__/fakeVscode'));
-vi.mock('os', async (importOriginal) => {
-  const orig = await importOriginal<typeof import('os')>();
-  const pfad = await import('path');
-  const homedir = () =>
-    (globalThis as { __CACHLY_TEST_HOME?: string }).__CACHLY_TEST_HOME ?? pfad.join(orig.tmpdir(), 'cachly-test-kein-heim');
-  return { ...orig, homedir, default: { ...orig, homedir } };
-});
+vi.mock('os', async (original) => (await import('./__fixtures__/fakeOs')).fakeOs(await original()));
 
 // Echte Prozesse auf einem Runner, den sich viele Laeufe teilen: Die 20 s aus vitest.config.ts sind dafuer knapp.
 vi.setConfig({ testTimeout: 90_000 });
@@ -92,12 +87,11 @@ beforeEach(() => {
   werkzeug = ordner('werkzeug');
   schreibe(path.join(projekt, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/acme/app.git\n');
   schreibe(path.join(heim, '.cachly', 'credentials.json'), JSON.stringify({ apiKey: SCHLUESSEL, instanceId: INSTANZ }));
-  (globalThis as { __CACHLY_TEST_HOME?: string }).__CACHLY_TEST_HOME = heim;
+  heimordner.enterWith(heim);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
 });
 afterEach(() => {
   vi.useRealTimers();
-  delete (globalThis as { __CACHLY_TEST_HOME?: string }).__CACHLY_TEST_HOME;
   for (const p of aufraeumen.splice(0)) fs.rmSync(p, { recursive: true, force: true });
 });
 

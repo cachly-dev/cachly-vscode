@@ -10,15 +10,10 @@ import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
+import { heimordner } from './__fixtures__/fakeOs';
 
 vi.mock('vscode', () => import('./__fixtures__/fakeVscode'));
-vi.mock('os', async (importOriginal) => {
-  const orig = await importOriginal<typeof import('os')>();
-  const pfad = await import('path');
-  const homedir = () =>
-    (globalThis as { __CACHLY_TEST_HOME?: string }).__CACHLY_TEST_HOME ?? pfad.join(orig.tmpdir(), 'cachly-test-kein-heim');
-  return { ...orig, homedir, default: { ...orig, homedir } };
-});
+vi.mock('os', async (original) => (await import('./__fixtures__/fakeOs')).fakeOs(await original()));
 
 const ERWEITERUNG = fileURLToPath(new URL('..', import.meta.url));
 const PAKET = JSON.parse(fs.readFileSync(path.join(ERWEITERUNG, 'package.json'), 'utf8')) as object;
@@ -45,7 +40,7 @@ beforeEach(async () => {
   heim = fs.mkdtempSync(path.join(os.tmpdir(), 'cachly-e2e-heim-'));
   projekt = fs.mkdtempSync(path.join(os.tmpdir(), 'cachly-e2e-projekt-'));
   fs.mkdirSync(path.join(projekt, '.git'));
-  (globalThis as { __CACHLY_TEST_HOME?: string }).__CACHLY_TEST_HOME = heim;
+  heimordner.enterWith(heim);
   server = http.createServer((req, res) => {
     let rumpf = '';
     req.on('data', (t) => { rumpf += String(t); });
@@ -82,7 +77,6 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.useRealTimers();
-  delete (globalThis as { __CACHLY_TEST_HOME?: string }).__CACHLY_TEST_HOME;
   server.closeAllConnections();
   await new Promise<void>((r) => server.close(() => r()));
   for (const p of [heim, projekt]) fs.rmSync(p, { recursive: true, force: true });
