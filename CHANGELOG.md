@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+- **New view "Cachly · Project Memory" in the sidebar:** it checks your account, the project and memory access with a real test recall, and shows the lessons it found. "Repair connection" fixes the first step that fails. "Use in agent context" puts the lessons into your AI chat; nothing is sent by itself.
+- **Browser sign-in waits 30 minutes instead of 10**, as long as the code is valid. If it ends without success, the message says why and offers "Try again".
+- **Trial Brain: "Link account" stays in the status bar** from the first lesson until you link an account. The pop-up is gone.
+- **Link Account with a key in the folder settings:** one click removes that key and linking goes on. Before, it stopped there.
+- **The setup message comes back at the next start** until setup is done. A window without a folder gets one hint with an "Open Folder" button.
+- **Rule files tell your AI to save a correction right away**, so it is shown at the start of every later session.
+- **Security fix, inbox messages:** more invisible characters, look-alike brackets and fake system tags are removed or made harmless before a message reaches your chat.
+- **Updated Claude Code hooks**, the same build as in the cachly MCP server.
 - **Marketplace page:** shorter start, current plan limits and working links to the public repository. The extension is easier to find under "ai memory", "mcp memory" and "claude code".
 - **Fix: a full disk or a second window no longer leaves half a file** in `.claude/settings.json`, the hook files and the Git hook.
 - **Fix: the Git hook keeps file names with umlauts and commas.**
@@ -12,8 +20,9 @@
 - **Fix: your files stay as you wrote them.** `.claude/settings.json` with comments is no longer rewritten without them, and text such as `"Bash(echo [x,])"` keeps its comma. Files with a byte order mark are read instead of being reported as broken.
 - **Fix: no double hooks** when you added your own hook to the cachly group in `.claude/settings.json`.
 - **Fix: your own start command, `env` and fields on the cachly entry in `.mcp.json` stay.**
-- **Security fix, self-hosted servers**: the hooks now talk to your server (`cachly.apiUrl`) instead of `api.cachly.dev`.
+- **Security fix, self-hosted servers**: the Claude Code and Copilot hooks now talk to your server (`cachly.apiUrl`) instead of `api.cachly.dev`.
 - **Privacy: usage statistics are off until you turn them on.** The extension sent usage events without asking, even with telemetry switched off in VS Code. Now it sends them only if telemetry is on in VS Code and you turn on the new setting `cachly.telemetry.enabled`. Turning either one off takes effect at once. A project cannot turn it on for you.
+- **Usage events, if you turn them on,** now also cover the browser sign-in (started, finished, failed and why) and the first recall that found something. No file names, no code.
 
 ---
 
