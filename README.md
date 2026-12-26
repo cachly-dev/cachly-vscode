@@ -208,6 +208,19 @@ The local server (`.mcp.json` for Claude Code, Windsurf and every other tool) li
 | `cachly.codeLens` | `true` | Show Brain lesson hints at the top of matching files |
 | `cachly.postfach.hinweis` | `true` | Notify when another AI tool or a teammate leaves a message for this editor (checked once a minute) |
 | `cachly.postfach.name` | empty | Inbox name this window reads. Empty: `copilot` in VS Code, `cursor` in Cursor, `windsurf` in Windsurf |
+| `cachly.telemetry.enabled` | `false` | Share usage statistics (see Privacy) |
+
+---
+
+## Privacy
+
+**Usage statistics are off by default.** The extension sends a usage event only if you turn on `cachly.telemetry.enabled` and telemetry is on in VS Code (`telemetry.telemetryLevel` is `all`). Turning either one off takes effect at once.
+
+An event holds its name (for example `vscode_setup_completed`), sometimes a keyword for the result, the extension version, your editor and its version, your Brain ID and your API key, so it is counted for your account. Never file names, file contents or code.
+
+This setting covers the extension only. The cachly MCP server that your AI tools start and the Claude Code hooks report their own usage events. To turn those off, set the environment variable `CACHLY_NO_TELEMETRY=1`.
+
+Details: [Privacy policy](https://cachly.dev/legal/privacy).
 
 ---
 

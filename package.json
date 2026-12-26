@@ -321,6 +321,16 @@
           "type": "boolean",
           "default": true,
           "description": "Register the hosted EU MCP server (https://mcp.cachly.dev/mcp) directly with VS Code (Copilot Agent Mode) and Cursor, so no npx process has to start."
+        },
+        "cachly.telemetry.enabled": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "tags": [
+            "telemetry",
+            "usesOnlineServices"
+          ],
+          "markdownDescription": "Share usage statistics with cachly. Sent are the name of an event (for example `vscode_setup_completed`), sometimes with a keyword for the result, the extension version, your editor and its version, your Brain ID and your API key, so the event is counted for your account. Never file names, file contents or code. Off by default, and nothing is sent while telemetry is off in VS Code (`#telemetry.telemetryLevel#`)."
         }
       }
     },

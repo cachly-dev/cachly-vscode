@@ -94,6 +94,8 @@ async function starte(antwort: (text: string, knoepfe: string[]) => string | und
   fake.zuruecksetzen();
   const ext = await import('./extension');
   fake.zustand.config['cachly.apiUrl'] = basis;
+  // Der Trichter zaehlt nur mit Zustimmung; ohne sie geht nichts hinaus (telemetrie.test.ts).
+  fake.zustand.config['cachly.telemetry.enabled'] = true;
   fake.zustand.ordner = [projekt];
   fake.zustand.antwort = antwort;
   const speicher = new Map<string, unknown>();

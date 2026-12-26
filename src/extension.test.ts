@@ -162,7 +162,8 @@ afterEach(() => {
   for (const p of aufraeumen.splice(0)) fs.rmSync(p, { recursive: true, force: true });
 });
 
-async function lade() {
+/** `statistik`: der Nutzer hat der Nutzungsstatistik zugestimmt. Ohne das meldet die Erweiterung nichts (telemetrie.test.ts). */
+async function lade({ statistik = false } = {}) {
   vi.resetModules();
   // Die Attrappe ueber den Namen `vscode` holen: vitest merkt sich das Ergebnis der Mock-Fabrik,
   // und die Erweiterung bekommt dieselbe. Ihr Zustand wird zwischen den Tests zurueckgesetzt.
@@ -170,6 +171,7 @@ async function lade() {
   fake.zuruecksetzen();
   const ext = await import('./extension');
   fake.zustand.config['cachly.apiUrl'] = attrappeUrl;
+  if (statistik) fake.zustand.config['cachly.telemetry.enabled'] = true;
   return { fake, ext };
 }
 
@@ -673,7 +675,7 @@ describe('vscode-funnel: Trichter-Messung (04.12.2026)', () => {
       .map((a) => (JSON.parse(a.body ?? '{}') as { event?: string }).event);
 
   it('"Cancel" im Reconnect-Dialog zaehlt nicht als begonnene Einrichtung', async () => {
-    const { fake, ext } = await lade();
+    const { fake, ext } = await lade({ statistik: true });
     fake.zustand.config['cachly.apiKey'] = LIVE_KEY;
     fake.zustand.config['cachly.instanceId'] = INSTANZ;
     fake.zustand.antwort = (_t, knoepfe) => (knoepfe.includes('Reconnect') ? 'Cancel' : undefined);
@@ -689,7 +691,7 @@ describe('vscode-funnel: Trichter-Messung (04.12.2026)', () => {
 
   it('stille Einrichtung (Sofort-Test) meldet vscode_setup_completed', async () => {
     const root = neuesProjekt();
-    const { fake, ext } = await lade();
+    const { fake, ext } = await lade({ statistik: true });
     fake.zustand.ordner = [root];
     ext.activate(kontext());
     // Der stille Weg ist der Hauptweg der Einrichtung. Fehlte dieses Ereignis,
@@ -1181,7 +1183,7 @@ describe('Auto-Onboarding braucht einen Ordner', () => {
     .filter((m) => m.event === name);
 
   it('leeres Fenster: kein instant-trial-Aufruf, kein Konto, keine Datei', async () => {
-    const { fake, ext } = await lade();
+    const { fake, ext } = await lade({ statistik: true });
     fake.zustand.ordner = [];
     ext.activate(kontext());
     await vi.advanceTimersByTimeAsync(120_000);
@@ -1213,7 +1215,7 @@ describe('Auto-Onboarding braucht einen Ordner', () => {
 
   it('Ordner offen: trial_started nach Kontoanlage, danach vscode_mcp_angebunden mit dem Ergebnis, ohne Personendaten', async () => {
     const root = neuesProjekt();
-    const { fake, ext } = await lade();
+    const { fake, ext } = await lade({ statistik: true });
     fake.zustand.ordner = [root];
     ext.activate(kontext());
     await warteBis(() => fs.existsSync(path.join(root, '.mcp.json')), 'Projektdateien');
@@ -1264,7 +1266,7 @@ describe('KI-Verbindung in Cursor und Windsurf', () => {
 
   it('Windsurf: traegt den Server in die Datei ein, die Windsurf liest, ohne Schluessel', async () => {
     const root = neuesProjekt();
-    const { fake, ext } = await lade();
+    const { fake, ext } = await lade({ statistik: true });
     fake.zustand.appName = 'Windsurf';
     fake.zustand.config['cachly.apiUrl'] = attrappeUrl;
     fake.zustand.ordner = [root];

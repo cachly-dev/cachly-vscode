@@ -33,6 +33,11 @@ function frischerZustand() {
   ordner: [] as string[],
   aktiveDatei: undefined as string | undefined,
   config: { 'cachly.apiUrl': OHNE_GEGENSTELLE } as Record<string, unknown>,
+  /** Einstellungen des Arbeitsbereichs (Stufe workspace, `.vscode/settings.json`), Schluessel `abschnitt.name`. */
+  arbeitsbereichConfig: {} as Record<string, unknown>,
+  /** Telemetrie des Editors (telemetry.telemetryLevel); umschalten mit editorTelemetrie(). */
+  telemetrieEditor: true,
+  telemetrieHoerer: new Set<(an: boolean) => void>(),
   /** Einstellungen je Ordner (Stufe workspaceFolder), Schluessel: Ordnerpfad, dann `abschnitt.name`. */
   ordnerConfig: {} as Record<string, Record<string, unknown>>,
   meldungen: [] as Meldung[],
@@ -142,15 +147,16 @@ function konfiguration(abschnitt?: string, bereich?: { fsPath: string }) {
   const ordnerWerte = () => (bereich ? zustand.ordnerConfig[bereich.fsPath] : undefined);
   return {
     get<T>(k: string, standard?: T): T | undefined {
-      const v = ordnerWerte()?.[voll(k)] ?? zustand.config[voll(k)];
+      const v = ordnerWerte()?.[voll(k)] ?? zustand.arbeitsbereichConfig[voll(k)] ?? zustand.config[voll(k)];
       return (v === undefined ? standard : v) as T | undefined;
     },
     has: (k: string) => zustand.config[voll(k)] !== undefined,
-    // Nur fuer Ordner mit eigener Einstellung gibt es eine Auskunft; sonst wie bisher undefined.
-    inspect: (k: string) => {
-      const o = ordnerWerte();
-      return o && voll(k) in o ? { key: voll(k), workspaceFolderValue: o[voll(k)] } : undefined;
-    },
+    inspect: (k: string) => ({
+      key: voll(k),
+      globalValue: zustand.config[voll(k)],
+      workspaceValue: zustand.arbeitsbereichConfig[voll(k)],
+      workspaceFolderValue: ordnerWerte()?.[voll(k)],
+    }),
     async update(k: string, wert: unknown, ziel?: number) {
       const o = ordnerWerte();
       if (bereich && ziel === ConfigurationTarget.WorkspaceFolder && o) {
@@ -287,6 +293,11 @@ export const cursor = {
 
 export const env = {
   get appName() { return zustand.appName; },
+  get isTelemetryEnabled() { return zustand.telemetrieEditor; },
+  onDidChangeTelemetryEnabled(l: (an: boolean) => void) {
+    zustand.telemetrieHoerer.add(l);
+    return entsorgbar(() => zustand.telemetrieHoerer.delete(l));
+  },
   openExternal: async (u: { toString(): string }) => { zustand.geoeffnet.push(u.toString()); return true; },
   clipboard: { writeText: async () => undefined },
   machineId: 'test',
@@ -297,6 +308,12 @@ export const env = {
 export function vertrauenGewaehren(): void {
   zustand.isTrusted = true;
   for (const l of [...zustand.vertrauenHoerer]) l();
+}
+
+/** Wie VS Code, wenn der Mensch `telemetry.telemetryLevel` umstellt. */
+export function editorTelemetrie(an: boolean): void {
+  zustand.telemetrieEditor = an;
+  for (const l of [...zustand.telemetrieHoerer]) l(an);
 }
 
 /** Wie VS Code, wenn der Mensch einen Ordner oeffnet. */

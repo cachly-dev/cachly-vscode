@@ -27,6 +27,7 @@ import { HOOK_BUENDEL } from './lib/ambient';
 import { anonKopf } from './lib/anonKopf';
 import { geraeteFrist } from './lib/geraeteFrist';
 import { meldeErstenAufrufEinmal, ERSTER_AUFRUF_MERKER } from './lib/ersterAufruf';
+import { telemetrieErlaubt, TELEMETRIE_EINSTELLUNG } from './lib/telemetrie';
 import { fuegeInMcpJsonEin, hatCachlyMcpEintrag } from './lib/mcpJson';
 import { erkenneGitHost, ersetzeStringWert, fuegeStringWertEin } from './lib/gitHost';
 import { frischeBuendelAuf, installiereAmbientHooks, installiereClsHook, installiereCopilotHooks } from './lib/projektHooks';
@@ -630,8 +631,11 @@ function activateFull(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('cachly')) startRefreshLoop();
+      if (e.affectsConfiguration(`cachly.${TELEMETRIE_EINSTELLUNG}`)) wendeTelemetrieAn();
     }),
+    vscode.env.onDidChangeTelemetryEnabled(wendeTelemetrieAn),
   );
+  wendeTelemetrieAn();
 
   // ── Ambient Learning: detect repeated edit patterns, prompt to save as lesson ─
   const cfg = vscode.workspace.getConfiguration('cachly');
@@ -2329,6 +2333,8 @@ async function silentAutoSetup(context: vscode.ExtensionContext): Promise<boolea
  * gerufen; vorher deckte nur finishSetup den Schritt ab, der Hauptweg blieb bei 0.
  */
 async function ersterAufrufMelden(baseUrl: string, apiKey: string, instanceId: string): Promise<void> {
+  // Der Aufruf dient nur der Meldung. Ohne Zustimmung entfaellt er, und der Merker bleibt frei.
+  if (!telemetrieAn()) return;
   const ctx = extensionContext;
   await meldeErstenAufrufEinmal({
     hole: apiGet,
@@ -3902,14 +3908,34 @@ const httpGet: Get = (url, headers) => new Promise((resolve, reject) => {
 });
 
 // ── Extension Telemetry ─────────────────────────────────────────────────────
+// Only with consent (lib/telemetrie.ts): VS Code telemetry on AND cachly.telemetry.enabled.
 // Fire-and-forget; never throws; does not block the calling action.
 // Uses a per-session set to avoid spamming repeated events.
 const _trackedThisSession = new Set<string>();
+
+/** Bei jedem Ereignis neu gelesen: Ein Nein gilt sofort. */
+function telemetrieAn(): boolean {
+  const eigene = vscode.workspace.getConfiguration('cachly').inspect<boolean>(TELEMETRIE_EINSTELLUNG);
+  return telemetrieErlaubt(vscode.env.isTelemetryEnabled, eigene);
+}
+
+/** Bricht ab, was beim Abschalten noch unterwegs ist. */
+let telemetrieAbbruch = new AbortController();
+
+/** Beim Start und bei jeder Aenderung eines der beiden Schalter. */
+function wendeTelemetrieAn(): void {
+  const an = telemetrieAn();
+  log('usage statistics', an ? 'on' : 'off');
+  if (an) return;
+  telemetrieAbbruch.abort();
+  telemetrieAbbruch = new AbortController();
+}
 
 function trackVSCodeEvent(
   event: string,
   opts?: { apiKey?: string; instanceId?: string; once?: boolean; reason?: string },
 ): Promise<boolean> {
+  if (!telemetrieAn()) return Promise.resolve(false);
   const { apiKey = '', instanceId = '', once = false, reason } = opts ?? {};
   if (once) {
     if (_trackedThisSession.has(event)) return Promise.resolve(false);
@@ -3934,7 +3960,7 @@ function trackVSCodeEvent(
     instance_id: instanceId,
     // Nur ein Stichwort wie "vscode-mcp-json", nie Pfade oder Namen (API: sauberGrund, 32 Zeichen).
     ...(reason ? { reason } : {}),
-  }, effectiveKey).then(() => true, () => {
+  }, effectiveKey, telemetrieAbbruch.signal).then(() => true, () => {
     // Telemetrie darf die UX nie brechen. Nur der Merker wird zurueckgenommen.
     if (once) _trackedThisSession.delete(event);
     return false;
@@ -3974,7 +4000,7 @@ function hatEigenenCursorEintrag(): boolean {
 }
 
 /** POST without authentication — used for device flow (no API key yet). */
-function apiPostAnon(url: string, body: Record<string, unknown>, key = ''): Promise<unknown> {
+function apiPostAnon(url: string, body: Record<string, unknown>, key = '', signal?: AbortSignal): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const mod = new URL(url).protocol === 'https:' ? https : http;
     const payload = JSON.stringify(body);
@@ -3983,6 +4009,7 @@ function apiPostAnon(url: string, body: Record<string, unknown>, key = ''): Prom
       // A key (telemetry only) goes in the Authorization header, never in the body.
       headers: anonKopf(payload, userAgent(), key),
       timeout: 8000,
+      signal,
     }, (res) => {
       let data = '';
       res.on('data', (c) => data += c);

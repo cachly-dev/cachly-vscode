@@ -13,6 +13,7 @@
 - **Fix: no double hooks** when you added your own hook to the cachly group in `.claude/settings.json`.
 - **Fix: your own start command, `env` and fields on the cachly entry in `.mcp.json` stay.**
 - **Security fix, self-hosted servers**: the hooks now talk to your server (`cachly.apiUrl`) instead of `api.cachly.dev`.
+- **Privacy: usage statistics are off until you turn them on.** The extension sent usage events without asking, even with telemetry switched off in VS Code. Now it sends them only if telemetry is on in VS Code and you turn on the new setting `cachly.telemetry.enabled`. Turning either one off takes effect at once. A project cannot turn it on for you.
 
 ---
 
