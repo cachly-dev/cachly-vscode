@@ -13,11 +13,18 @@ tsconfig.json
 # Source TypeScript — only dist/ ships
 src/**
 **/*.ts
-!src/extension.ts
+
+# Build helpers; the extension never loads them at runtime
+scripts/**
 
 # Node / package management
 node_modules/**
+package-lock.json
 npm-debug.log*
+.gitignore
+
+# Older packages must never end up inside a new one
+**/*.vsix
 
 # Test & CI artifacts
 **/*.test.*

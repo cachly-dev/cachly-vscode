@@ -1,25 +1,13 @@
 # 🧠 cachly Brain: VS Code Extension
 
-> **Explain it once. Every AI knows it.**  
-> The bug you fixed. Why you chose Postgres. The deploy step that always breaks, and everything your teammates learned. cachly keeps your project's rules, decisions and fixes, so they stay when someone leaves the team and every AI tool reads them. Claude and ChatGPT remember your preferences; cachly keeps what your project has learned.
+> **Your AI made the same mistake again. You already fixed it last week.**
 >
-> **Instant value from second 1, even before signing in.** Open any repo with `CLAUDE.md`, `.cursorrules`, `AGENTS.md`, `SKILL.md` or `copilot-instructions.md` and the built-in offline scanner highlights leaked secrets, hidden prompt injections, invisible Unicode and dead paths with zero network calls.
+> Every new chat starts from zero: the bug you fixed, why you chose Postgres, the deploy step that always breaks. cachly keeps your project's rules, decisions and fixes, so Claude Code, Cursor, GitHub Copilot and every other MCP client can read them, and they stay when someone leaves the team.
 >
-> **Free forever for solo projects.** Sign in once in the browser (GitHub, Google or e-mail). The Free plan includes 1 Brain and 500 recalls/month with no credit card. Paid Team (€15/seat, from 2 seats) starts with 14 days free, no card needed. Business (€29/seat, SSO) starts with a 7-day trial and needs a card. Hosted in the EU (Germany). By default, no generative AI model reads or rewrites your lessons. A small ranking model in the EU only scores them.
+> **Explain it once. Every AI knows it.**
 
 <p align="center">
   <a href="https://marketplace.visualstudio.com/items?itemName=cachly-dev.cachly-brain">
-    <!-- Version NICHT eintippen: hier stand v0.9.7, waehrend die Erweiterung
-         bei 0.12.4 war. Eine Zahl an zwei Orten laeuft auseinander, und eine
-         drei Nebenversionen alte Zahl liest sich wie ein verlassenes Projekt.
-         Diese Badges holen die Zahl beim Marketplace.
-
-         NICHT shields.io benutzen: dessen visual-studio-marketplace-Badges
-         sind abgekuendigt. Sie antworten mit HTTP 200 und zeigen dann das Wort
-         "retired" an — am 17.08.2026 abgerufen und genau so gesehen. Ein
-         Statuscode ist kein Beleg dafuer, dass etwas Sinnvolles im Bild steht.
-         vsmarketplacebadges.dev liefert die echte Zahl (gepruefte Antwort:
-         v0.12.3, also der veroeffentlichte Stand). -->
     <img src="https://vsmarketplacebadges.dev/version-short/cachly-dev.cachly-brain.svg?label=VS%20Code%20Marketplace" alt="VS Code Marketplace version" />
   </a>
   &nbsp;
@@ -39,6 +27,19 @@
     <img src="https://img.shields.io/badge/▶_Get_Your_Free_Brain-cachly.dev-7c3aed?style=for-the-badge" alt="Get Free Brain" />
   </a>
 </p>
+
+## 10-second quickstart
+
+1. **Install the extension.** Your AI rule files (`CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `SKILL.md`, `copilot-instructions.md`) are checked right away for leaked secrets, hidden prompt injections, invisible Unicode and dead paths. This works offline and before you sign in.
+2. **Click the Cachly Brain icon** in the Activity Bar, then **Connect Brain (Free Plan)**. Sign in once in the browser with GitHub, Google or e-mail. No credit card.
+
+**Other AI tools too?** One command connects Claude Code, Cursor, JetBrains, Windsurf, Codex CLI, Gemini CLI, Antigravity, Grok Build, OpenCode or Hermes Agent to the same Brain:
+
+```bash
+npx -y @cachly-dev/mcp-server@latest autopilot
+```
+
+Hosted in the EU (Germany). By default, no generative AI model reads or rewrites your lessons. A small ranking model in the EU only scores them.
 
 ---
 
@@ -136,7 +137,7 @@ The status bar says what is wrong (unknown key, removed key, wrong Brain ID). On
 Once a trial Brain holds 5 lessons, the Brain panel offers **Save to free account**. One sign-in moves the Brain and its lessons into your account.
 
 ### 🚀 One-Click Sign-in & Setup
-Click **Connect Brain** in the Cachly Brain sidebar: sign in once in the browser (GitHub, Google or e-mail), free plan with no credit card. Team starts with 14 days free, no card needed; Business starts with a 7-day trial and needs a card.
+Click **Connect Brain** in the Cachly Brain sidebar and sign in once in the browser (GitHub, Google or e-mail). The Free plan needs no credit card.
 
 ---
 
@@ -155,16 +156,6 @@ Copilot Agent Mode and Cursor talk to the hosted server and get these 24 tools:
 | Health | `brain_doctor` |
 
 The local server (`.mcp.json` for Claude Code, Windsurf and every other tool) lists 28 entries: the 24 above, `autopilot`, `brain_from_git` and `index_project` (they read files on your machine) and `cachly_tool`, which runs 97 further tools by name. The full catalog is in the [MCP server README](https://github.com/cachly-dev/cachly-mcp#readme).
-
----
-
-## Setup in 20 seconds
-
-**Step 1: Install this extension** from the Marketplace. Your AI rule files (`CLAUDE.md`, `.cursorrules`, `AGENTS.md`) are scanned offline right away.
-
-**Step 2: Open the Cachly Brain icon** in the Activity Bar and click **Connect Brain (Free Plan)**.
-
-**Step 3, optional (other AI tools):** Connect Claude Code, Cursor, JetBrains, Windsurf, Codex CLI, Gemini CLI, Antigravity, Grok Build, OpenCode or Hermes Agent to the exact same EU Brain anytime with `npx -y @cachly-dev/mcp-server@latest autopilot`.
 
 ---
 
@@ -192,10 +183,6 @@ The local server (`.mcp.json` for Claude Code, Windsurf and every other tool) li
 ---
 
 ## Commands
-
-The canonical command-to-capability map for this extension is generated from
-[`../../CACHLY_CAPABILITIES.json`](../../CACHLY_CAPABILITIES.json) and rendered in
-[`../../docs/generated/surface-parity.md`](../../docs/generated/surface-parity.md).
 
 | Command | What it does |
 |---------|-------------|
@@ -226,18 +213,18 @@ The canonical command-to-capability map for this extension is generated from
 
 ## Pricing
 
-The extension is **free forever**. It connects to your cachly Brain:
+The extension is **free**. It connects to your cachly Brain:
 
-| Plan | Price | People |
-|------|-------|--------|
-| **Free** | €0 | 1 person, one Brain, 500 recalls a month |
-| **Solo** | €9.90/month | 1 person |
-| **Team** | €15 per seat/month | from 2 seats |
-| **Business** | €29 per seat/month | from 10 seats, with SSO |
+| Plan | Price | People | What you get |
+|------|-------|--------|--------------|
+| **Free** | €0 | 1 person | 1 Brain, 50 active lessons, 500 recalls a month |
+| **Solo** | €9.90/month | 1 person | Up to 3 Brains |
+| **Team** | €15 per seat/month | from 2 seats | Up to 10 Brains |
+| **Business** | €29 per seat/month | from 10 seats | Up to 25 Brains, SSO |
 
-Current plans and limits: [cachly.dev/pricing](https://cachly.dev/pricing).
+Prices include 19 % VAT. Free needs a sign-in, but no credit card. Solo and Team start with 14 days free, no card needed. Business starts with 7 days for €0 and needs a card. Current plans and limits: [cachly.dev/pricing](https://cachly.dev/pricing?utm_source=vscode-marketplace&utm_medium=readme&utm_campaign=extension-pricing).
 
-✅ All plans: **German servers · GDPR-compliant · No credit card for Free**
+✅ All plans: **German servers · GDPR-compliant**
 
 ---
 
@@ -255,6 +242,14 @@ Current plans and limits: [cachly.dev/pricing](https://cachly.dev/pricing).
 
 ---
 
+## More from the makers of cachly
+
+- **[cachly.dev](https://cachly.dev)**: shared memory for AI coding tools. Explain it once, every AI knows it.
+- **[openben.dev](https://openben.dev)**: Ben, search reranking on ordinary CPU cores, without a GPU.
+- **[opencachedb.dev](https://opencachedb.dev)**: openCacheDB, one engine for your event and usage data.
+
+---
+
 ## Guides & Blog
 
 - **[How to give GitHub Copilot persistent memory](https://cachly.dev/blog)**: VS Code + cachly setup
@@ -269,8 +264,8 @@ Current plans and limits: [cachly.dev/pricing](https://cachly.dev/pricing).
 - 🌐 [cachly.dev](https://cachly.dev?utm_source=vscode-marketplace&utm_medium=readme&utm_campaign=extension): Dashboard & free Brain signup
 - 📦 [MCP Server on npm](https://www.npmjs.com/package/@cachly-dev/mcp-server): The Brain backend
 - 📖 [Docs](https://cachly.dev/docs/ai-memory): Full documentation
-- 💬 [GitHub Issues](https://github.com/cachly-dev/sdk-vscode/issues): Bug reports & feature requests
-- ⭐ [Star on GitHub](https://github.com/cachly-dev/sdk-vscode): If this saves you time, a star means a lot!
+- 💬 [GitHub Issues](https://github.com/cachly-dev/cachly-vscode/issues): Bug reports & feature requests
+- ⭐ [Star on GitHub](https://github.com/cachly-dev/cachly-vscode): If this saves you time, a star means a lot!
 
 ---
 

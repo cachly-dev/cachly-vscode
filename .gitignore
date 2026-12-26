@@ -1,0 +1,8 @@
+# This file is mirrored to the public repo cachly-dev/cachly-vscode, so the
+# same rules hold there.
+node_modules/
+dist/
+out/
+coverage/
+*.vsix
+*.tsbuildinfo

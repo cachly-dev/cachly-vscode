@@ -4,6 +4,7 @@
 
 ## [Unreleased]
 
+- **Marketplace page:** shorter start, current plan limits and working links to the public repository. The extension is easier to find under "ai memory", "mcp memory" and "claude code".
 - **Fix: a full disk or a second window no longer leaves half a file** in `.claude/settings.json`, the hook files and the Git hook.
 - **Fix: the Git hook keeps file names with umlauts and commas.**
 - **Fix: a replaced trial Brain stays replaced.** At startup, the ID of the deleted Brain could be written back into `.vscode/settings.json`. Lessons then stayed on your computer.

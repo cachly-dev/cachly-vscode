@@ -1,7 +1,7 @@
 {
   "name": "cachly-brain",
   "displayName": "Cachly Brain",
-  "description": "Explain it once. Every AI knows it. cachly keeps your project's rules, decisions and fixed bugs, for you and your team. Free plan; sign in once with GitHub, Google or e-mail.",
+  "description": "AI memory for Claude Code, Cursor, GitHub Copilot and every MCP client. Explain it once: cachly keeps your project's rules, decisions and fixed bugs, for you and your team. MCP memory hosted in the EU. Free plan; sign in once with GitHub, Google or e-mail.",
   "version": "0.14.6",
   "publisher": "cachly-dev",
   "icon": "images/logo.png",
@@ -18,20 +18,29 @@
     "vscode": "^1.85.0"
   },
   "categories": [
-    "Other",
-    "AI"
+    "AI",
+    "Chat",
+    "Other"
   ],
   "keywords": [
     "ai",
+    "ai memory",
     "ai-memory",
     "memory",
     "mcp",
+    "mcp memory",
+    "mcp server",
     "model-context-protocol",
+    "agent memory",
+    "claude",
+    "claude code",
+    "claude-code",
+    "cursor",
     "copilot",
     "github-copilot",
-    "cursor",
-    "claude",
-    "claude-code",
+    "windsurf",
+    "AGENTS.md",
+    "CLAUDE.md",
     "jira",
     "confluence",
     "security",
