@@ -2,6 +2,18 @@
 
 ---
 
+## [Unreleased]
+
+### New
+
+- **Repo Insights: the first start in a Git project now shows something about your project.** The extension reads the last 30 commits on your computer and shows once which files were fixed again and again, for example "3 recurring trouble spots found in your repo". One click saves them as lessons in your Brain, and the card shows the exact text first. The scan needs no sign-in and no network, and its result leaves your computer only if you click. While the card is open, the setup message waits until the next start. `Cachly: Show Repo Insights` brings the card back, the setting `cachly.repoInsights` turns it off.
+
+### Fixed
+
+- **Lessons you saved before signing in reach your Brain right after setup.** Before, they could wait up to five minutes.
+
+---
+
 ## [0.14.7] - 2026-12-26
 
 ### Security and privacy

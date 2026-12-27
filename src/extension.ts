@@ -79,6 +79,8 @@ import {
   bauProjektSpeicherKnoten, erzeugeRecallMelder, pruefeProjektSpeicher, reparaturFuer,
   type ProjektInfo, type ProjektSpeicherStand, type RecallPfad,
 } from './lib/projektSpeicher';
+import { QUELLE as INSIGHTS_QUELLE, type InsightLektion } from './lib/repoInsights';
+import { registriereRepoInsights } from './repoInsightsAnsicht';
 
 interface TopLesson {
   topic: string;
@@ -171,6 +173,8 @@ interface OfflineLesson {
   context?: string;
   severity?: string;
   tags?: string[];
+  file_paths?: string[];
+  author?: string;
   source: string;
   savedAt: number; // epoch ms
 }
@@ -215,6 +219,7 @@ async function flushSchleife(): Promise<number> {
         flushAngefragt = true; // einmal nachsehen, ob der Zugang noch derselbe ist
       }
     } while (flushAngefragt);
+    if (synced > 0) refreshSidebars();
     return synced;
   } finally {
     flushLaeuft = undefined;
@@ -688,6 +693,17 @@ function activateFull(context: vscode.ExtensionContext): void {
   initSidebarAndNativeMcp(context);
   starteLokalenPruefer(context);
 
+  // Einmal je Projekt: was die letzten 30 Commits zeigen, gelesen auf diesem Rechner (lib/repoInsights.ts).
+  repoInsightsOffen = registriereRepoInsights(context, {
+    findeGitWurzel: findGitRoot,
+    darfSichMelden: claimInterrupt,
+    ziel: insightsZiel,
+    speichere: speichereRepoInsights,
+    wartet: () => context.globalState.get<OfflineLesson[]>(OFFLINE_QUEUE_KEY, []).some((l) => l.source === INSIGHTS_QUELLE),
+    beiAenderung: (zeichne) => { sidebarRefreshListeners.push(zeichne); },
+    log,
+  });
+
   registerChatParticipant(context);
 
   // Record session start lesson count for end-of-session summary
@@ -887,6 +903,38 @@ function activateFull(context: vscode.ExtensionContext): void {
   setTimeout(() => checkMcpSetupAndNudge(context), 6000);
 }
 
+// ── Repo Insights ────────────────────────────────────────────────────────────
+
+/** Ging die Karte bei diesem Start von selbst auf? Siehe starteAutoSetup. */
+let repoInsightsOffen: Promise<boolean> = Promise.resolve(false);
+
+/** Wohin die Karte speichert, wenn jemand klickt: immer der eingestellte Server. */
+function insightsZiel(): { name: string; verbunden: boolean } {
+  const config = vscode.workspace.getConfiguration('cachly');
+  const server = serverAdresse(config);
+  const name = server.art === 'eigen' ? new URL(server.url).host : server.art === 'standard' ? 'cachly.dev (EU)' : 'your server';
+  const instanz = config.get<string>('instanceId', '') || lastResolvedInstanceId;
+  return { name, verbunden: isValidApiKey(config.get<string>('apiKey', '')) && Boolean(instanz) };
+}
+
+/**
+ * Klick auf "Save to my Brain". Der Weg fuehrt immer ueber die Warteschlange: So geht nichts verloren, wenn
+ * das Brain fehlt oder nicht antwortet, und flushOfflineQueue() kennt den Server und jede Absage schon.
+ */
+async function speichereRepoInsights(lektionen: InsightLektion[]): Promise<void> {
+  const config = vscode.workspace.getConfiguration('cachly');
+  const author = config.get<string>('authorName', '').trim();
+  for (const l of lektionen) enqueueOfflineLesson({ ...l, ...(author ? { author } : {}), savedAt: Date.now() });
+  if (adresseUnbrauchbar()) return;
+  if (!insightsZiel().verbunden) {
+    // Nicht warten: Der Befehl endet erst, wenn die letzte Meldung zu ist. finishSetup schickt die Schlange vorher ab.
+    void setupAICommand();
+    return;
+  }
+  await flushLaeuft; // ein laufender Durchlauf kennt diese Lektionen noch nicht
+  if (await flushOfflineQueue()) trackVSCodeEvent('vscode_lesson_saved', { instanceId: lastResolvedInstanceId, once: true });
+}
+
 // ── Auto-Onboarding: nur mit Ordner, nur einmal ──────────────────────────────
 
 /** Mindestens ein Arbeitsordner ist offen und das Fenster ist vertraut. */
@@ -924,7 +972,7 @@ function starteAutoSetup(context: vscode.ExtensionContext): void {
     // Ordner in den 2 s wieder zu? Dann von vorn warten statt ein Konto ohne Ordner anzulegen.
     if (!hatVertrautenOrdner()) { autoSetupAngestossen = false; return; }
     if (adresseUnbrauchbar(false)) { autoSetupAngestossen = false; return; }
-    void silentAutoSetup(context).then((provisioned) => {
+    void silentAutoSetup(context).then(async (provisioned) => {
       if (!provisioned) {
         // Automatische Einrichtung ist fehlgeschlagen (Anmeldung nötig, 403 oder offline).
         // Kein Merker "schon gezeigt" mehr: der Merker wurde frueher VOR dem Hinweis gesetzt
@@ -935,6 +983,9 @@ function starteAutoSetup(context: vscode.ExtensionContext): void {
         // Ohne dieses Ereignis war "0 abgeschlossen" im Bericht nicht zu deuten: niemand
         // gefragt oder niemand geklickt? (23.12.2026)
         trackVSCodeEvent('vscode_setup_offered', { once: true });
+        // Die Karte "Repo Insights" hat denselben Knopf. Zwei Aufforderungen zugleich stoeren,
+        // also kommt diese hier erst beim naechsten Start.
+        if (await repoInsightsOffen) return;
         void vscode.window.showInformationMessage(
           '🧠 Your AI forgets everything between sessions. Cachly gives it permanent memory. Free, 60-second setup.',
           'Set up now',
@@ -3225,6 +3276,8 @@ async function finishSetup(token: string, baseUrl: string, reconnect = false) {
   // consistent across windows, and avoids clobbering JSONC comments in .vscode/settings.json.
   await config.update('instanceId', instanceId, vscode.ConfigurationTarget.Global);
   lastResolvedInstanceId = instanceId;
+  // Was vor der Anmeldung gespeichert wurde, geht jetzt hinaus, nicht erst im 5-Minuten-Takt.
+  void flushOfflineQueue();
 
   trackVSCodeEvent('vscode_setup_completed', { instanceId, once: true });
   // Erster echter Brain-Aufruf gleich nach der Einrichtung (lib/ersterAufruf.ts): ohne ihn kam

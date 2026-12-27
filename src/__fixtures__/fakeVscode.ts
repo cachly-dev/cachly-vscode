@@ -68,6 +68,8 @@ function frischerZustand() {
   dokumente: [] as unknown[],
   /** Diagnosen je Datei (languages.createDiagnosticCollection), Schluessel: uri.toString(). */
   diagnosen: new Map<string, Diagnostic[]>(),
+  /** Anbieter von Webview-Ansichten in der Seitenleiste; siehe webviewOeffnen(). */
+  webviewAnbieter: new Map<string, { resolveWebviewView(v: unknown): void }>(),
   /** Anbieter fuer Schnellkorrekturen (languages.registerCodeActionsProvider). */
   korrekturAnbieter: [] as KorrekturAnbieter[],
   };
@@ -246,6 +248,14 @@ export const window = {
   withProgress: async (_o: unknown, aufgabe: (p: { report(): void }, t: { readonly isCancellationRequested: boolean }) => Promise<unknown>) =>
     aufgabe({ report: () => undefined }, { get isCancellationRequested() { return zustand.fortschrittAbgebrochen; } }),
   createWebviewPanel: () => ({ webview: { html: '', onDidReceiveMessage: ereignis() }, onDidDispose: ereignis(), reveal: () => undefined, dispose: () => undefined }),
+  registerWebviewViewProvider(id: string, anbieter: { resolveWebviewView(v: unknown): void }) {
+    zustand.webviewAnbieter.set(id, anbieter);
+    return entsorgbar(() => zustand.webviewAnbieter.delete(id));
+  },
+  async showTextDocument(u: { fsPath: string }) {
+    await fs.promises.access(u.fsPath);
+    zustand.aktiveDatei = u.fsPath;
+  },
   createOutputChannel: () => ({ appendLine: () => undefined, show: () => undefined, dispose: () => undefined }),
   createStatusBarItem(): Statuseintrag & { show(): void; hide(): void; dispose(): void } {
     const e: Statuseintrag = { text: '', sichtbar: false, entsorgt: false };
@@ -334,6 +344,14 @@ export const env = {
   machineId: 'test',
   sessionId: 'test',
 };
+
+/** Wie VS Code, wenn eine Webview-Ansicht sichtbar wird. `klicke` schickt eine Nachricht der Seite. */
+export function webviewOeffnen(id: string) {
+  const hoerer: Array<(m: unknown) => void> = [];
+  const webview = { html: '', options: {}, onDidReceiveMessage: (l: (m: unknown) => void) => { hoerer.push(l); return entsorgbar(); } };
+  zustand.webviewAnbieter.get(id)!.resolveWebviewView({ webview, onDidDispose: ereignis() });
+  return { webview, klicke: (m: unknown) => { for (const l of hoerer) l(m); } };
+}
 
 /** Wie VS Code, wenn der Mensch auf "Trust" klickt. */
 export function vertrauenGewaehren(): void {

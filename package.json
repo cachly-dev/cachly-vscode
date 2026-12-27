@@ -138,6 +138,10 @@
         "title": "Cachly: Scan AI Rule Files (local, offline)"
       },
       {
+        "command": "cachly.repoInsights",
+        "title": "Cachly: Show Repo Insights"
+      },
+      {
         "command": "cachly.projectMemory.check",
         "title": "Cachly: Check Project Memory (real test recall)",
         "icon": "$(refresh)"
@@ -162,6 +166,13 @@
     },
     "views": {
       "cachly-brain": [
+        {
+          "type": "webview",
+          "id": "cachly.repoInsightsView",
+          "name": "Repo Insights",
+          "when": "isWorkspaceTrusted && cachly.hasRepoInsights",
+          "initialSize": 200
+        },
         {
           "id": "cachly.projectMemoryView",
           "name": "Cachly · Project Memory",
@@ -273,6 +284,11 @@
           "type": "boolean",
           "default": false,
           "description": "Never interrupt with proactive popups (fix hints, 'save this pattern?', auto-learn). Everything is still surfaced in the status bar and the Brain panel."
+        },
+        "cachly.repoInsights": {
+          "type": "boolean",
+          "default": true,
+          "description": "On the first start in a Git project, read the last 30 commits on this computer and show once which files were fixed again and again. The scan uses no network, and its result is sent only if you click Save."
         },
         "cachly.startupBriefing": {
           "type": "boolean",
@@ -423,6 +439,7 @@
       "cachly.importFromGit": "brain_lessons",
       "cachly.inviteTeammate": "team_org_brain",
       "cachly.auditRuleFiles": "setup_auth",
+      "cachly.repoInsights": "brain_lessons",
       "cachly.projectMemory.check": "semantic_cache_search",
       "cachly.projectMemory.repair": "setup_auth",
       "cachly.projectMemory.useInAgent": "semantic_cache_search"

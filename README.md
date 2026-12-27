@@ -30,7 +30,7 @@
 
 ## 10-second quickstart
 
-1. **Install the extension.** Your AI rule files (`CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `SKILL.md`, `copilot-instructions.md`) are checked right away for leaked secrets, hidden prompt injections, invisible Unicode and dead paths. This works offline and before you sign in.
+1. **Install the extension.** Your AI rule files (`CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `SKILL.md`, `copilot-instructions.md`) are checked right away for leaked secrets, hidden prompt injections, invisible Unicode and dead paths. In a Git project you also see which files were fixed again and again in the last 30 commits. Both work offline and before you sign in.
 2. **Click the Cachly Brain icon** in the Activity Bar, then **Connect Brain (Free Plan)**. Sign in once in the browser with GitHub, Google or e-mail. No credit card.
 
 **Other AI tools too?** One command connects Claude Code, Cursor, JetBrains, Windsurf, Codex CLI, Gemini CLI, Antigravity, Grok Build, OpenCode or Hermes Agent to the same Brain:
@@ -85,6 +85,9 @@ Visible every second you're coding. Click to open the full panel. Zero effort, z
 
 ### 🛡️ Offline AI Rule Security Scanner *(works without login, 0 network calls)*
 Automatically scans `CLAUDE.md`, `.cursorrules`, `AGENTS.md`, `SKILL.md`, and `copilot-instructions.md` locally as you open or edit them, catching leaked secrets (always redacted), hidden HTML comment directives, invisible Unicode Tag/BiDi characters, `--no-verify` hook bypasses, `curl|sh`, and dead file paths right in VS Code's Problems panel with 1-click Quick Fixes.
+
+### 🔥 Repo Insights: which files keep breaking *(works without login, 0 network calls)*
+On the first start in a Git project, the extension reads the last 30 commits on your computer and shows the files that were fixed again and again, each with its latest fix. **Save to my Brain** turns them into lessons for every connected AI, and the card shows the exact text before you click. It opens once per workspace and leaves the cursor in your editor. `Cachly: Show Repo Insights` brings it back, `cachly.repoInsights` turns it off.
 
 ### 📂 Activity Bar Sidebar & Native Instant MCP
 Open **Cachly Brain** right in the VS Code Activity Bar:
@@ -190,6 +193,7 @@ The local server (`.mcp.json` for Claude Code, Windsurf and every other tool) li
 | `Cachly: Show Lessons` | Browse all stored lessons with severity + topic tags |
 | `Cachly: Recall Lessons for This File` | Surface Brain lessons relevant to your active file |
 | `Cachly: Save Lesson` | Capture any solution or insight directly from the editor |
+| `Cachly: Show Repo Insights` | Show which files were fixed again and again in the last 30 commits (local) |
 | `Cachly: Refresh Brain` | Manually trigger a Brain sync |
 | `Cachly: Setup Brain` | Run the guided setup and sign-in |
 | `Cachly: Link Account` | Connect an existing cachly account to this VS Code instance |
@@ -205,6 +209,7 @@ The local server (`.mcp.json` for Claude Code, Windsurf and every other tool) li
 | `cachly.apiUrl` | `https://api.cachly.dev` | Address of your own server, if you run one (see [Your own server](#your-own-server)) |
 | `cachly.refreshInterval` | `300` | Auto-refresh interval in seconds |
 | `cachly.quietMode` | `false` | Suppress proactive popups while keeping status bar and Brain panel active |
+| `cachly.repoInsights` | `true` | On the first start in a Git project, show once which files were fixed again and again |
 | `cachly.ambientLearning` | `true` | Enable automatic pattern detection and lesson prompts |
 | `cachly.codeLens` | `true` | Show Brain lesson hints at the top of matching files |
 | `cachly.postfach.hinweis` | `true` | Notify when another AI tool or a teammate leaves a message for this editor (checked once a minute) |
