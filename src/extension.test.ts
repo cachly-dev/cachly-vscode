@@ -209,6 +209,35 @@ describe('Attrappe: auch zwischen zwei Tests nie zur Produktion', () => {
     fake.zuruecksetzen();
     expect(fake.workspace.getConfiguration('cachly').get('apiUrl')).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
   });
+
+  // 27.12.2026: Den Heimordner behielt sie schon, Programmname, Ordner und Zustimmung nahm sie vom
+  // naechsten Test. So kam "windsurf-kein-windsurf" in den Windsurf-Test.
+  let weiter: () => void = () => {};
+  let nacharbeit: Promise<unknown> = Promise.resolve();
+  const sicht = async (fake: Awaited<ReturnType<typeof lade>>['fake']) => ({
+    heim: (await import('os')).homedir(),
+    programm: fake.env.appName,
+    ordner: fake.workspace.workspaceFolders?.map((f) => f.uri.fsPath),
+    statistik: fake.workspace.getConfiguration('cachly').get('telemetry.enabled'),
+  });
+
+  it('Vorlauf: ein Test endet, seine Erweiterung arbeitet noch', async () => {
+    const { fake } = await lade();
+    const root = neuesProjekt();
+    fake.zustand.ordner = [root];
+    const vorher = { heim, programm: 'Visual Studio Code', ordner: [root], statistik: undefined };
+    const halt = new Promise<void>((r) => { weiter = r; });
+    nacharbeit = halt.then(async () => expect(await sicht(fake)).toEqual(vorher));
+  });
+
+  it('die Nacharbeit sieht weiter ihren eigenen Test, nicht den naechsten', async () => {
+    const { fake } = await lade({ statistik: true });
+    fake.zustand.appName = 'Windsurf';
+    fake.zustand.ordner = [neuesProjekt()];
+    weiter();
+    await nacharbeit;
+    expect(await sicht(fake)).toEqual({ heim, programm: 'Windsurf', ordner: fake.zustand.ordner, statistik: true });
+  });
 });
 
 // ── 1. Workspace Trust ──────────────────────────────────────────────────────

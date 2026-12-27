@@ -6,8 +6,14 @@
 import { AsyncLocalStorage } from 'async_hooks';
 import * as path from 'path';
 
-/** In beforeEach, vor dem ersten await: `heimordner.enterWith(ordner)`. */
-export const heimordner = new AsyncLocalStorage<string>();
+/**
+ * In beforeEach, vor dem ersten await: `heimordner.enterWith(ordner)`.
+ *
+ * Er haengt an globalThis: lade() ruft vi.resetModules(), danach laedt fakeVscode.ts diese Datei neu. Ein zweiter
+ * Speicher daneben waere immer leer.
+ */
+const global = globalThis as { __cachlyTestHeimordner?: AsyncLocalStorage<string> };
+export const heimordner = (global.__cachlyTestHeimordner ??= new AsyncLocalStorage<string>());
 
 export function fakeOs(orig: typeof import('os')) {
   const homedir = () => heimordner.getStore() ?? path.join(orig.tmpdir(), 'cachly-test-kein-heim');

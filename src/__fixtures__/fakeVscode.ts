@@ -6,6 +6,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { heimordner } from './fakeOs';
 
 export interface Meldung {
   art: 'info' | 'warn' | 'error';
@@ -79,11 +80,33 @@ interface KorrekturAnbieter {
   provideCodeActions(doc: unknown, range: unknown, ctx: { diagnostics: Diagnostic[] }): CodeAction[];
 }
 
-export const zustand = frischerZustand();
+type Zustand = ReturnType<typeof frischerZustand>;
 
-/** Zwischen zwei Tests: alles auf Anfang (das Modul bleibt dasselbe, vitest merkt sich die Attrappe). */
+/**
+ * Jeder Test hat seinen eigenen Zustand, zu erkennen am Heimordner (fakeOs.ts). Die Erweiterung aus dem vorigen Test
+ * arbeitet noch, wenn der naechste beginnt, und liest dann weiter ihren eigenen. Am 27.12.2026 las sie den fremden:
+ * `appName` "Windsurf", dazu ihr alter, leerer Heimordner. Sie meldete "windsurf-kein-windsurf" in den Windsurf-Test,
+ * und die CI wurde rot.
+ */
+const jeTest = new Map<string | undefined, Zustand>();
+
+function eigener(): Zustand {
+  const test = heimordner.getStore();
+  const da = jeTest.get(test);
+  if (da) return da;
+  const neu = frischerZustand();
+  jeTest.set(test, neu);
+  return neu;
+}
+
+export const zustand = new Proxy({} as Zustand, {
+  get: (_, name) => Reflect.get(eigener(), name),
+  set: (_, name, wert) => Reflect.set(eigener(), name, wert),
+});
+
+/** Zu Beginn eines Tests: alles auf Anfang (das Modul bleibt dasselbe, vitest merkt sich die Attrappe). */
 export function zuruecksetzen(): void {
-  Object.assign(zustand, frischerZustand());
+  jeTest.set(heimordner.getStore(), frischerZustand());
   version = '1.140.0';
 }
 
