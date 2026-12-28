@@ -17,7 +17,9 @@
 // `extension_native_recall` (die Erweiterung rief /recall selbst) oder `mcp_recall`.
 
 import { createHash } from 'crypto';
-import type { SidebarNode } from './sidebarModel';
+import type { Getrennt, ProjektLektion } from './projektBereich';
+import { ausgeblendet } from './quittung';
+import { otherProjectsNode, type SidebarNode } from './sidebarModel';
 
 export type RecallPfad = 'extension_native_recall' | 'mcp_recall';
 export const RECALL_PFADE: readonly RecallPfad[] = ['extension_native_recall', 'mcp_recall'];
@@ -48,9 +50,10 @@ export interface Treffer {
   quelle: string;
 }
 
+/** `woanders`: "2 of other projects kept out (fambande 2)", fehlt, wenn nichts ausgeblendet ist. */
 export type RecallStand =
-  | { art: 'treffer'; anfrage: string; treffer: Treffer[] }
-  | { art: 'leer'; anfrage: string }
+  | { art: 'treffer'; anfrage: string; treffer: Treffer[]; woanders?: string }
+  | { art: 'leer'; anfrage: string; woanders?: string }
   | { art: 'fehler' }
   | { art: 'offen' };
 
@@ -90,6 +93,8 @@ export interface PruefAbhaengigkeiten {
   abweisungAus(e: unknown): Abweisung | undefined;
   /** Woerter fuer den Test-Recall (aktive Datei), optional. */
   zusatzAnfrage?: string;
+  /** Nimmt Lektionen anderer Projekte heraus (lib/projektBereich.ts). Fehlt sie, bleibt alles. */
+  trenne?(lektionen: ProjektLektion[], anfrage: string): Getrennt<ProjektLektion>;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -118,14 +123,18 @@ function datum(iso: unknown): string {
   return isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
 }
 
-/** Aus der Antwort von POST /recall die Treffer lesen (top_lessons, Ersatz lessons). */
-export function trefferAus(antwort: unknown): Treffer[] {
+/** Die Lektionen aus der Antwort von POST /recall (top_lessons, Ersatz lessons). */
+function lektionenAus(antwort: unknown): ProjektLektion[] {
   if (!antwort || typeof antwort !== 'object') return [];
   const a = antwort as { top_lessons?: unknown; lessons?: unknown };
   const liste = Array.isArray(a.top_lessons) ? a.top_lessons : Array.isArray(a.lessons) ? a.lessons : [];
+  return liste.filter((l): l is ProjektLektion => Boolean(l) && typeof l === 'object');
+}
+
+/** Aus der Antwort von POST /recall die Treffer lesen. */
+export function trefferAus(antwort: unknown): Treffer[] {
   const aus: Treffer[] = [];
-  for (const roh of liste) {
-    if (!roh || typeof roh !== 'object') continue;
+  for (const roh of lektionenAus(antwort)) {
     const l = roh as Record<string, unknown>;
     const titel = typeof l.topic === 'string' ? l.topic.trim() : '';
     if (!titel) continue;
@@ -197,13 +206,15 @@ export async function pruefeProjektSpeicher(d: PruefAbhaengigkeiten): Promise<Pr
     const antwort = await d.sende(`${basis}/api/v1/instances/${instanz}/recall`, d.apiKey, {
       source: 'vscode-project-memory',
       query: anfrage,
-      limit: 3,
+      limit: 8, // mehr als die drei gezeigten: Lektionen anderer Projekte fallen noch heraus
     });
-    const treffer = trefferAus(antwort).slice(0, 3);
+    const { hier, woanders } = d.trenne?.(lektionenAus(antwort), anfrage) ?? { hier: lektionenAus(antwort), woanders: new Map() };
+    const treffer = trefferAus({ top_lessons: hier }).slice(0, 3);
+    const weg = woanders.size ? { woanders: ausgeblendet(woanders) } : {};
     return {
       konto,
       projekt,
-      recall: treffer.length > 0 ? { art: 'treffer', anfrage, treffer } : { art: 'leer', anfrage },
+      recall: treffer.length > 0 ? { art: 'treffer', anfrage, treffer, ...weg } : { art: 'leer', anfrage, ...weg },
     };
   } catch (e) {
     const grund = d.abweisungAus(e);
@@ -292,7 +303,7 @@ function recallKnoten(r: RecallStand): SidebarNode {
       return {
         ...basis,
         description: 'works, no lessons for this project yet',
-        tooltip: `A real recall for "${r.anfrage}" returned nothing. Click to run it again.`,
+        tooltip: `A real recall for "${r.anfrage}" ${r.woanders ? 'found only lessons of other projects' : 'returned nothing'}. Click to run it again.`,
         commandId: BEFEHL.pruefen,
         icon: 'warning',
       };
@@ -341,6 +352,10 @@ export function bauProjektSpeicherKnoten(s: ProjektSpeicherStand | undefined, la
       commandId: BEFEHL.importieren,
       icon: 'git',
     });
+  }
+
+  if ((s.recall.art === 'treffer' || s.recall.art === 'leer') && s.recall.woanders) {
+    knoten.push(otherProjectsNode('pm-woanders', s.recall.woanders));
   }
 
   const reparatur = reparaturFuer(s);

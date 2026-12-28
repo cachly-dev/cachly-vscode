@@ -59,6 +59,7 @@ function zeilen(i: RepoInsights): string {
       <span class="zahl">${zahl(von(s), i.art === 'fehlerstellen' ? 'fix' : 'change', i.art === 'fehlerstellen' ? 'fixes' : 'changes')}</span>
       <span class="balken"><span style="width:${Math.round((von(s) / max) * 100)}%"></span></span>
       ${letzter && i.art === 'fehlerstellen' ? `<span class="beleg">${esc(letzter.betreff)} (${esc(beleg(letzter))})</span>` : ''}
+      ${s.mit?.length ? `<span class="beleg">Same fixes: ${esc(s.mit.slice(0, 2).join(', '))}${s.mit.length > 2 ? ` and ${zahl(s.mit.length - 2, 'more file')}` : ''}</span>` : ''}
     </li>`;
   }).join('');
 }
@@ -82,7 +83,7 @@ function fusszeile({ insights, ziel, verbunden, stand }: KartenAngaben): string 
 /** Wo gelesen wurde und der genaue Wortlaut der Lektionen. Nach dem Klick unnoetig. */
 function kleingedrucktes({ insights, ms, verbunden, stand }: KartenAngaben): string {
   if (stand !== 'offen') return '';
-  return `<p class="klein">This scan ran on your computer in ${ms} ms and sent nothing.${verbunden ? '' : ' Saving opens the browser once, to sign in.'}</p>
+  return `<p class="klein">This scan ran on your computer in ${ms} ms and sent nothing.${verbunden ? '' : ' Saving opens the browser once, to sign in.'}${insights.hinweis ? ` ${esc(insights.hinweis)}` : ''}</p>
     <details><summary>Show exactly what is saved</summary>
       ${alsLektionen(insights).map((l) => `<p><code>${esc(l.topic)}</code><br/>${esc(l.what_worked)}</p>`).join('')}
     </details>`;

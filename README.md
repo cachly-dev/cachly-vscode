@@ -55,7 +55,7 @@ Hosted in the EU (Germany). By default, no generative AI model reads or rewrites
 
 ![The Cachly Brain status bar zoomed in, showing the lesson count and the recall count](https://cachly.dev/screenshots/vscode/shot2-statusbar.png)
 
-*The status bar zoomed in: `Brain: 16 lessons · 0/500 recalls`, the honest state of a freshly set up Brain seeded with the starter lesson set, not an error.*
+*The status bar zoomed in, right after setup: 16 starter lessons and no recall yet. Since 0.14.8 a number that is still zero is left out.*
 
 ---
 
@@ -79,9 +79,9 @@ Hosted in the EU (Germany). By default, no generative AI model reads or rewrites
 
 ### 🧠 Status Bar: always-on brain gauge
 ```
-🧠 Brain: 42 lessons · 120 recalls
+🧠 Brain: 42 lessons · 120/500 recalls
 ```
-Visible every second you're coding. Click to open the full panel. Zero effort, zero noise.
+Your lessons and this month's recalls, only counted numbers. One click opens the Brain panel. When your AI brings back a lesson, the status bar says so for ten seconds: `cachly: brought back 3 lessons (docker:layer-cache +2)`.
 
 ### 🛡️ Offline AI Rule Security Scanner *(works without login, 0 network calls)*
 Automatically scans `CLAUDE.md`, `.cursorrules`, `AGENTS.md`, `SKILL.md`, and `copilot-instructions.md` locally as you open or edit them, catching leaked secrets (always redacted), hidden HTML comment directives, invisible Unicode Tag/BiDi characters, `--no-verify` hook bypasses, `curl|sh`, and dead file paths right in VS Code's Problems panel with 1-click Quick Fixes.
@@ -89,12 +89,17 @@ Automatically scans `CLAUDE.md`, `.cursorrules`, `AGENTS.md`, `SKILL.md`, and `c
 ### 🔥 Repo Insights: which files keep breaking *(works without login, 0 network calls)*
 On the first start in a Git project, the extension reads the last 30 commits on your computer and shows the files that were fixed again and again, each with its latest fix. **Save to my Brain** turns them into lessons for every connected AI, and the card shows the exact text before you click. It opens once per workspace and leaves the cursor in your editor. `Cachly: Show Repo Insights` brings it back, `cachly.repoInsights` turns it off.
 
+`Cachly: Repo X-Ray (no account)` looks further: the last 100 commits and up to five files, counted exactly like `npx -y @cachly-dev/mcp-server@latest xray` in a terminal. It needs Git, but no key and no Node.js, and it sends nothing until you click Save.
+
 ### 📂 Activity Bar Sidebar & Native Instant MCP
 Open **Cachly Brain** right in the VS Code Activity Bar:
 - **For This File:** matching team lessons & active rule-audit alerts for your open tab
 - **Team Brain:** all lessons with author attribution, severity, and recall count
 - **Quick Actions:** 1-click **Import from Git History**, **Save Selection as Lesson** (also in editor right-click menu), **Invite Teammate (1-command join)**, and **Brain Doctor**
 - **Native MCP Server Provider (VS Code 1.99+ and Cursor):** registers `https://mcp.cachly.dev/mcp` directly with Copilot Agent Mode, and with Cursor's Agent through Cursor's own API, without npx, terminal commands or files added to your repo. With [your own server](#your-own-server) both start the MCP server on your computer instead. In Windsurf the extension adds a `cachly` entry to `~/.codeium/windsurf/mcp_config.json`.
+
+### 🗂️ One Brain, several projects
+Lessons you save carry the Git project they were learned in. At your files and in `@cachly`, lessons of other projects are counted instead of shown: `2 of other projects kept out (shop 2)`. A lesson is left out only with proof, such as that stamp or a topic like `shop:deploy`. `Cachly: Show Lessons` always lists every project, and `@cachly scope=all <question>` searches all of them. Not separated yet: the rule files the extension writes for Copilot and Cursor (`cachly.regelwissen`).
 
 ### 🔍 Brain Health Panel
 One click reveals everything:
@@ -194,6 +199,7 @@ The local server (`.mcp.json` for Claude Code, Windsurf and every other tool) li
 | `Cachly: Recall Lessons for This File` | Surface Brain lessons relevant to your active file |
 | `Cachly: Save Lesson` | Capture any solution or insight directly from the editor |
 | `Cachly: Show Repo Insights` | Show which files were fixed again and again in the last 30 commits (local) |
+| `Cachly: Repo X-Ray (no account)` | The same for the last 100 commits, with the counting of `cachly xray` (local, no key) |
 | `Cachly: Refresh Brain` | Manually trigger a Brain sync |
 | `Cachly: Setup Brain` | Run the guided setup and sign-in |
 | `Cachly: Link Account` | Connect an existing cachly account to this VS Code instance |

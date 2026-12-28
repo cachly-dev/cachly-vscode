@@ -13,7 +13,7 @@
 //     hinaus, die alsLektionen() liefert, und die Karte zeigt sie vorher.
 //
 // Rein, ohne `vscode`. Die Karte steht in repoInsightsKarte.ts, die Anbindung in
-// repoInsightsAnsicht.ts.
+// repoInsightsAnsicht.ts. Dieselbe Karte zeigt auch den Repo X-Ray ueber 100 Commits (xray.ts).
 
 import { execFile } from 'child_process';
 import { scanRuleFileText } from './ruleAudit';
@@ -35,6 +35,8 @@ export interface Stelle {
   fixe: Commit[];
   /** Alle Commits, die sie anfassen. */
   aenderungen: number;
+  /** Nur im X-Ray: andere Dateien mit genau denselben Fixes. */
+  mit?: string[];
 }
 
 export interface RepoInsights {
@@ -50,6 +52,8 @@ export interface RepoInsights {
   commits: number;
   fixCommits: number;
   konventionen: string[];
+  /** Nur im X-Ray: welche der gelesenen Commits nicht zaehlen. */
+  hinweis?: string;
 }
 
 // ── Git lesen ────────────────────────────────────────────────────────────────
@@ -100,12 +104,12 @@ export function istFix(betreff: string): boolean {
 }
 
 /** Dateien, die ein Fix nur begleitet: Tests, Texte, Erzeugtes, Versionslisten. */
-const BEGLEITER = [
+export const BEGLEITER = [
   /(^|\/)(node_modules|vendor|dist|build|out|coverage|generated|__snapshots__|__generated__)\//i,
   /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|composer\.lock|go\.sum|package\.json)$/i,
   /\.(lock|md|mdx|rst|txt|snap|map|svg|png|jpe?g|gif|ico|webp|pdf|woff2?|min\.js|min\.css)$/i,
 ];
-const TEST = /(^|\/)(tests?|__tests__|specs?|e2e|testdata|fixtures|__fixtures__)\/|[._-](test|spec)\.[^/]+$|(^|\/)test_[^/]+$|_test\.[^/]+$|(Test|Tests|Spec)\.(java|kt|cs|swift|scala|php)$/;
+export const TEST = /(^|\/)(tests?|__tests__|specs?|e2e|testdata|fixtures|__fixtures__)\/|[._-](test|spec)\.[^/]+$|(^|\/)test_[^/]+$|_test\.[^/]+$|(Test|Tests|Spec)\.(java|kt|cs|swift|scala|php)$/;
 
 const zaehlt = (datei: string) => !TEST.test(datei) && !BEGLEITER.some((m) => m.test(datei));
 
@@ -200,7 +204,7 @@ export function alsLektionen(i: RepoInsights): InsightLektion[] {
         `trouble-spot:${pfadThema(s.datei)}`,
         `${s.datei} was fixed ${s.fixe.length} times in the last ${i.commits} commits.`
         + (fixe.length ? ` Before you change it, read: ${fixe.map(zitat).join('; ')}.` : ' Read those fixes before you change it.'),
-        [s.datei], s.fixe.length >= 3,
+        [s.datei, ...(s.mit ?? []).slice(0, 4)], s.fixe.length >= 3,
       )
       : lektion(
         `hotspot:${pfadThema(s.datei)}`,

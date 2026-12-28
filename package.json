@@ -2,7 +2,7 @@
   "name": "cachly-brain",
   "displayName": "Cachly Brain",
   "description": "AI memory for Claude Code, Cursor, GitHub Copilot and every MCP client. Explain it once: cachly keeps your project's rules, decisions and fixed bugs, for you and your team. MCP memory hosted in the EU. Free plan; sign in once with GitHub, Google or e-mail.",
-  "version": "0.14.7",
+  "version": "0.14.8",
   "publisher": "cachly-dev",
   "icon": "images/logo.png",
   "galleryBanner": {
@@ -140,6 +140,10 @@
       {
         "command": "cachly.repoInsights",
         "title": "Cachly: Show Repo Insights"
+      },
+      {
+        "command": "cachly.repoXray",
+        "title": "Cachly: Repo X-Ray (no account)"
       },
       {
         "command": "cachly.projectMemory.check",
@@ -388,7 +392,7 @@
           {
             "id": "cachly.connect",
             "title": "Connect your Brain",
-            "description": "On first start the extension asks you to sign in once in the browser (GitHub, Google or e-mail). You can also paste an existing API key. When the status bar shows \"Brain: N lessons · X recalls\", you are connected.\n[Connect Brain](command:cachly.setup)\n\nAlready have a key? [Open Settings](command:workbench.action.openSettings?%5B%22cachly%22%5D)",
+            "description": "On first start the extension asks you to sign in once in the browser (GitHub, Google or e-mail). You can also paste an existing API key. When the status bar shows \"Brain: ready\" or a number of lessons, you are connected.\n[Connect Brain](command:cachly.setup)\n\nAlready have a key? [Open Settings](command:workbench.action.openSettings?%5B%22cachly%22%5D)",
             "media": {
               "markdown": "media/walkthrough/connect.md"
             },
@@ -440,6 +444,7 @@
       "cachly.inviteTeammate": "team_org_brain",
       "cachly.auditRuleFiles": "setup_auth",
       "cachly.repoInsights": "brain_lessons",
+      "cachly.repoXray": "brain_lessons",
       "cachly.projectMemory.check": "semantic_cache_search",
       "cachly.projectMemory.repair": "setup_auth",
       "cachly.projectMemory.useInAgent": "semantic_cache_search"

@@ -81,6 +81,13 @@ import {
 } from './lib/projektSpeicher';
 import { QUELLE as INSIGHTS_QUELLE, type InsightLektion } from './lib/repoInsights';
 import { registriereRepoInsights } from './repoInsightsAnsicht';
+import {
+  fensterBereich, stempelFuer, trenne, type Fenster, type Getrennt, type ProjektLektion, type ProjektStempel,
+} from './lib/projektBereich';
+import { abrufStand, ausgeblendet, istPost, LISTE_MAX, quittungsZeile, zurueckSeit } from './lib/quittung';
+import { statusErklaerung, statusText, type StatusBereich } from './lib/statusZeile';
+import { hinweisKam, nimmHinweis, PANEL_KNOPF } from './lib/panelHinweis';
+import { ohneLinks } from './lib/meldungstext';
 
 interface TopLesson {
   topic: string;
@@ -90,6 +97,10 @@ interface TopLesson {
   what_worked: string;
   ts: string;
   author?: string;
+  tags?: string[];
+  file_paths?: string[];
+  /** Aus welchem Projekt sie stammt. Fehlt bei alten Lektionen und aelteren Servern. */
+  projekt?: ProjektStempel;
 }
 
 interface MemoryData {
@@ -113,7 +124,13 @@ interface MemoryData {
   crystal?: { summary: string; patterns_hit: number; created_at: string };
 }
 
+/** `bound_projects` aus GET /instances/:id, nur fuer den Besitzer. */
+type GebundeneProjekte = Array<{ project_id?: string; project_name?: string }>;
+
 interface BrainHealth {
+  /** Welches Brain das ist. */
+  instanz?: string;
+  gebunden?: GebundeneProjekte;
   lessons: number;
   contexts: number;
   lastSession: string | null;
@@ -175,6 +192,8 @@ interface OfflineLesson {
   tags?: string[];
   file_paths?: string[];
   author?: string;
+  /** Das Projekt beim Speichern, nicht das beim Abschicken: Dann kann ein anderes offen sein. */
+  projekt?: ProjektStempel;
   source: string;
   savedAt: number; // epoch ms
 }
@@ -357,10 +376,41 @@ function claimInterrupt(): boolean {
   return true;
 }
 
+/** Wann zuletzt eine Meldung zum Start kam (Begruessung, Ende des Tests). Sie zaehlen nicht zum Budget. */
+let startmeldungAm = 0;
+
+/**
+ * Der eine Hinweis je Installation auf das Brain-Panel (lib/panelHinweis.ts), an einer Meldung, die es ohnehin gibt:
+ * nach der Einrichtung oder beim ersten Treffer. Von selbst kommt sie nur dieses eine Mal, nicht im Ruhemodus und nie zu
+ * etwas anderem dazu: der Karte "Repo Insights", einer Meldung zum Start oder einem anderen Vorschlag.
+ * `immer`: Sie antwortet auf einen Klick oder sagt, was geschrieben wurde. Dann kommt sie in jedem Fall, den Knopf
+ * traegt sie auch dann nur beim ersten Mal (`mitKnopf: false`: gar nicht, der Hinweis bleibt frei).
+ * Ergebnis: Steht die Meldung da?
+ */
+async function zeigePanelHinweis(text: string, { immer = false, mitKnopf = true, mitLink = true } = {}): Promise<boolean> {
+  const { globalState, globalStorageUri } = extensionContext;
+  const ordner = globalStorageUri?.fsPath;
+  if (!immer) {
+    if (hinweisKam(globalState, ordner) || Date.now() - startmeldungAm < PROACTIVE_MIN_GAP_MS) return false;
+    if (await repoInsightsOffen || !claimInterrupt()) return false;
+  }
+  const erstmals = mitKnopf && await nimmHinweis(globalState, ordner);
+  if (!erstmals && !immer) return false;
+  const testBrain = mitLink && istSofortTestSchluessel(vscode.workspace.getConfiguration('cachly').get<string>('apiKey', ''));
+  void vscode.window.showInformationMessage(text, ...(erstmals ? [PANEL_KNOPF] : []), ...(testBrain ? ['Link Account'] : []))
+    .then((wahl) => {
+      if (wahl === PANEL_KNOPF) void showBrainHealthPanel();
+      else if (wahl === 'Link Account') void linkAccountCommand();
+    });
+  return true;
+}
+
 let statusBarItem: vscode.StatusBarItem;
 let refreshTimer: NodeJS.Timeout | undefined;
 let postfachTimer: NodeJS.Timeout | undefined;
 let lastHealth: BrainHealth | undefined;
+/** Zaehler je Lektion beim letzten Blick auf ein Brain. Der Vergleich sagt, was seitdem zurueckkam (lib/quittung.ts). */
+let letzterBlick: { instanz?: string; abrufe: ReadonlyMap<string, number> } | undefined;
 
 // Last snapshot that actually carried data, persisted across editor restarts.
 // On a cold start the first fetch often runs before the network is up (or while
@@ -375,6 +425,8 @@ interface HealthSnapshot {
   ts: number;
 }
 let brainPanel: vscode.WebviewPanel | undefined;
+/** Was das Panel gerade zeigt. Eine spaete Antwort darf keine andere Seite ueberschreiben. */
+let brainSeite: 'health' | 'lessons' | undefined;
 let extensionContext: vscode.ExtensionContext;
 
 // Resolved once on activation from the real extension manifest so telemetry
@@ -828,6 +880,7 @@ function activateFull(context: vscode.ExtensionContext): void {
     if (trialExpiresAt) {
       const expiresDate = new Date(trialExpiresAt);
       const daysLeft = Math.ceil((expiresDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+      if (daysLeft <= 7) startmeldungAm = Date.now();
       if (daysLeft <= 0) {
         void vscode.window.showWarningMessage(
           '🧠 Cachly: your trial period has ended — this Brain stays on the free tier, but stays tied to this key on this machine. Link Account moves this Brain and its lessons into your cachly account.',
@@ -921,13 +974,14 @@ function insightsZiel(): { name: string; verbunden: boolean } {
  * Klick auf "Save to my Brain". Der Weg fuehrt immer ueber die Warteschlange: So geht nichts verloren, wenn
  * das Brain fehlt oder nicht antwortet, und flushOfflineQueue() kennt den Server und jede Absage schon.
  */
-async function speichereRepoInsights(lektionen: InsightLektion[]): Promise<void> {
+async function speichereRepoInsights(lektionen: InsightLektion[], ordner: string): Promise<void> {
   const config = vscode.workspace.getConfiguration('cachly');
   const author = config.get<string>('authorName', '').trim();
-  for (const l of lektionen) enqueueOfflineLesson({ ...l, ...(author ? { author } : {}), savedAt: Date.now() });
+  for (const l of lektionen) enqueueOfflineLesson({ ...l, ...stempel(l, ordner), ...(author ? { author } : {}), savedAt: Date.now() });
   if (adresseUnbrauchbar()) return;
   if (!insightsZiel().verbunden) {
-    // Nicht warten: Der Befehl endet erst, wenn die letzte Meldung zu ist. finishSetup schickt die Schlange vorher ab.
+    // Nicht warten: Der Befehl endet erst mit der Einrichtung, und die dauert, bis der Mensch sich angemeldet hat.
+    // finishSetup schickt die Schlange selbst ab.
     void setupAICommand();
     return;
   }
@@ -1328,7 +1382,48 @@ function zeigeAdresseInStatusleiste(): void {
   statusBarItem.show();
 }
 
-async function updateStatusBar() {
+/** So lange steht eine Quittung in der Statusleiste. */
+const QUITTUNG_MS = 10_000;
+
+/** Was seit dem letzten Blick auf dieses Brain zurueckkam. undefined: Es ist der erste, oder die Antwort taugt nicht. */
+function seitDemLetztenBlick(h: BrainHealth): TopLesson[] | undefined {
+  if (h.status !== 'healthy' && h.status !== 'empty') return undefined;
+  const vorher = letzterBlick && letzterBlick.instanz === h.instanz ? letzterBlick.abrufe : undefined;
+  letzterBlick = { instanz: h.instanz, abrufe: abrufStand(h.topLessons) };
+  return vorher && zurueckSeit(vorher, h.topLessons);
+}
+
+/** Der erste echte Treffer in diesem Editor traegt den Hinweis auf das Panel. Ergebnis: Stand die Meldung da? */
+async function zeigeErstenTreffer(h: BrainHealth): Promise<boolean> {
+  const { hier } = trenneFuer(h.topLessons.filter((l) => !istPost(l.topic) && l.recall_count > 0), {}, h);
+  const zeile = quittungsZeile(hier);
+  return zeile ? zeigePanelHinweis(`🧠 First Brain hit! ${zeile}.`) : false;
+}
+
+/**
+ * Es kam etwas zurueck: beim ersten Mal mit dem Hinweis auf das Panel, sonst eine Zeile in der Statusleiste. Was in einem
+ * anderen Projekt abgerufen wurde, gehoert in dessen Fenster. Beim Start gibt es noch keinen Vergleich, da spricht
+ * showStartupBriefing.
+ */
+async function meldeZurueck(h: BrainHealth, zurueck: TopLesson[]): Promise<void> {
+  if (await zeigeErstenTreffer(h)) return;
+  const zeile = quittungsZeile(trenneFuer(zurueck, {}, h).hier);
+  if (zeile) vscode.window.setStatusBarMessage(`$(brain) ${zeile}`, QUITTUNG_MS);
+}
+
+/** Aus welcher Sicht die Zahlen der Statusleiste gelten, falls es im Brain noch andere Projekte gibt. */
+function statusBereich(h: BrainHealth): StatusBereich | undefined {
+  const k = fensterBereich(fenster(), projektQuellen(h));
+  if (!k) return undefined;
+  const lektionen = h.topLessons.filter((l) => !istPost(l.topic));
+  return {
+    projekt: k.eigen[0], woanders: trenne(lektionen, k).woanders,
+    ...(h.topLessons.length >= LISTE_MAX ? { angesehen: lektionen.length } : {}),
+  };
+}
+
+/** `still`: Die Erweiterung hat eben selbst abgerufen und es schon gesagt. Der neue Stand gilt ohne zweite Quittung. */
+async function updateStatusBar(still = false) {
   try {
     if (neueAdresseTimer) return; // gleich gilt die neue Adresse, dann beginnt alles neu
     if (serverAdresse().art === 'unbrauchbar') { zeigeAdresseInStatusleiste(); return; }
@@ -1351,7 +1446,6 @@ async function updateStatusBar() {
       return;
     }
 
-    const prevRecalls = lastHealth?.totalRecalls ?? 0;
     const health = await fetchBrainHealth();
 
     // Cold-start guard: an empty-handed fetch (network still down, instance
@@ -1376,6 +1470,7 @@ async function updateStatusBar() {
       void extensionContext?.globalState.update(LAST_GOOD_HEALTH_KEY, next);
     }
     lastHealth = health;
+    const zurueck = seitDemLetztenBlick(health);
 
     if (health.status === 'setup_needed') {
       const grund = health.abweisung ?? 'rejected';
@@ -1420,30 +1515,18 @@ async function updateStatusBar() {
       statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
     } else {
       const icon = health.status === 'healthy' ? '$(brain)' : '$(warning)';
-      // Limited tiers report a monthly counter, unlimited tiers all-time —
-      // say which one, and never decorate the bar with fabricated derivatives.
-      const monthly = health.recallLimit > 0;
-      const recallLabel = monthly
-        ? `${health.totalRecalls}/${health.recallLimit} recalls`
-        : `${health.totalRecalls} recalls`;
-      // 03.11.2026 (vscode-Nachtrag a): keine Token-Schaetzung in der Leiste, nur Gezaehltes.
-      statusBarItem.text = `${icon} Brain: ${health.lessons} lessons · ${recallLabel}`;
-      const isTrialKey = cfg0.get<string>('apiKey', '').startsWith('cky_trial_');
-      statusBarItem.tooltip = new vscode.MarkdownString(
-        `**🧠 Brain active — learning from your work**\n\n` +
-        `- 📚 **${health.lessons}** lessons remembered\n` +
-        `- 🔁 **${health.totalRecalls}** recalls ${monthly ? `of ${health.recallLimit} this month` : 'all-time'}\n` +
-        (sessionInjections > 0 ? `- 🔬 Ambient recall (session): ${sessionInjections} lessons surfaced\n` : '') + // 03.11.2026: Token-Zahl ist geschaetzt (Zeichen/4), steht nur noch im Panel
-        (isTrialKey
-          ? `\n🔗 _Unlinked test Brain — run **Cachly: Link Account** for dashboard access & cross-machine sync._\n`
-          : '') +
-        (health.status === 'degraded'
-          ? (showingSnapshot
-            ? `\n⚠️ _Showing last known counts — reconnecting to your Brain…_\n`
-            : `\n⚠️ _Degraded: brain is reachable but some features are slow._\n`)
-          : '') +
-        `\n_Click to open Brain Health._`,
-      );
+      // Nur Gezaehltes, keine Schaetzung (lib/statusZeile.ts).
+      const zahlen = { lektionen: health.lessons, abrufe: health.totalRecalls, grenze: health.recallLimit };
+      statusBarItem.text = `${icon} ${statusText(zahlen)}`;
+      statusBarItem.tooltip = new vscode.MarkdownString([
+        statusErklaerung(zahlen, statusBereich(health)),
+        istSofortTestSchluessel(cfg0.get<string>('apiKey', ''))
+          && '🔗 _Unlinked test Brain: run **Cachly: Link Account** for dashboard access and cross-machine sync._',
+        health.status === 'degraded' && (showingSnapshot
+          ? '⚠️ _Showing last known counts, reconnecting to your Brain…_'
+          : '⚠️ _Degraded: brain is reachable but some features are slow._'),
+        '_Click to open the Brain panel._',
+      ].filter(Boolean).join('\n\n'));
       statusBarItem.command = 'cachly.showBrainHealth';
       statusBarItem.backgroundColor = health.status === 'degraded'
         ? new vscode.ThemeColor('statusBarItem.warningBackground')
@@ -1458,26 +1541,7 @@ async function updateStatusBar() {
     }
     statusBarItem.show();
 
-    // ── First Success Moment ─────────────────────────────────────────────────
-    const config2 = vscode.workspace.getConfiguration('cachly');
-    const instanceId = config2.get<string>('instanceId', '');
-    const firstHitKey = `firstHit:${instanceId}`;
-    const alreadyShown = extensionContext.globalState.get<boolean>(firstHitKey, false);
-
-    if (!alreadyShown && prevRecalls === 0 && health.totalRecalls > 0 && health.topLessons.length > 0) {
-      const lesson = health.topLessons[0];
-      await extensionContext.globalState.update(firstHitKey, true);
-      const isTrialKey = config2.get<string>('apiKey', '').startsWith('cky_trial_');
-      const buttons = isTrialKey ? ['Link Account', 'Show Brain', 'Dismiss'] : ['Show Brain', 'Dismiss'];
-      const action = await vscode.window.showInformationMessage(
-        isTrialKey
-          ? `🎉 First Brain hit! Recalled "${lesson.topic}". Link your free account to keep your lessons across machines.`
-          : `🎉 First Brain hit! Recalled "${lesson.topic}". Your AI can use this lesson again.`,
-        ...buttons,
-      );
-      if (action === 'Link Account') void linkAccountCommand();
-      else if (action === 'Show Brain') showBrainHealthPanel();
-    }
+    if (zurueck && !still) void meldeZurueck(health, zurueck).catch((e: Error) => log('receipt failed', e.message));
   } catch {
     statusBarItem.text = '$(brain) Brain: setup needed';
     statusBarItem.tooltip = new vscode.MarkdownString(
@@ -1491,6 +1555,30 @@ async function updateStatusBar() {
   }
 }
 
+// ── Projekt-Trennung ──────────────────────────────────────────────────────────
+//
+// Ein Brain, mehrere Projekte: Was hier gespeichert wird, traegt sein Projekt, und Lektionen anderer Projekte stehen
+// bei einer Datei nur in der Zaehlung (lib/projektBereich.ts). Die Ansicht "Lessons" zeigt immer alle.
+
+/** Das Fenster, aus dessen Sicht getrennt wird. Ohne Angabe gilt die offene Datei. */
+function fenster(datei?: string): Fenster {
+  const aktiv = vscode.window.activeTextEditor?.document.uri;
+  return {
+    datei: datei ?? (aktiv?.scheme === 'file' ? aktiv.fsPath : undefined),
+    ordner: (vscode.workspace.workspaceFolders ?? []).filter(({ uri }) => uri.scheme === 'file').map(({ uri }) => uri.fsPath),
+  };
+}
+
+/** Wer die Namen anderer Projekte kennt: dieses Brain und das Register auf diesem Rechner. */
+const projektQuellen = (h = lastHealth) => ({ heim: os.homedir(), lektionen: h?.topLessons, gebunden: h?.gebunden });
+
+function trenneFuer<L extends ProjektLektion>(lektionen: L[], { datei, frage }: { datei?: string; frage?: string } = {}, h = lastHealth): Getrennt<L> {
+  return trenne(lektionen, lektionen.length ? fensterBereich(fenster(datei), projektQuellen(h)) : null, frage);
+}
+
+/** Feld `projekt` fuer POST /learn, leer ausserhalb eines Git-Projekts. `ort`: die Datei oder der Ordner, um den es geht. */
+const stempel = (lektion: ProjektLektion, ort?: string): { projekt?: ProjektStempel } => stempelFuer(fenster(ort), lektion, projektQuellen());
+
 // ── Brain Health fetch ────────────────────────────────────────────────────────
 
 async function fetchBrainHealth(): Promise<BrainHealth> {
@@ -1500,6 +1588,7 @@ async function fetchBrainHealth(): Promise<BrainHealth> {
   const baseUrl = apiBaseUrl(config);
 
   const result: BrainHealth = {
+    instanz: instanceId,
     lessons: 0, contexts: 0, lastSession: null,
     status: 'unreachable', tier: 'unknown',
     totalRecalls: 0, recallLimit: -1,
@@ -1517,8 +1606,9 @@ async function fetchBrainHealth(): Promise<BrainHealth> {
 
   // Instance fetch with one transient-retry — a single network blip or slow
   // container restart must not flip the status bar to OFFLINE permanently.
-  const fetchInstOnce = () => apiGet(`${baseUrl}/api/v1/instances/${instanceId}`, apiKey) as Promise<{ tier?: string } | null>;
-  let instData: { tier?: string } | null = null;
+  type InstanzAntwort = { tier?: string; bound_projects?: GebundeneProjekte } | null;
+  const fetchInstOnce = () => apiGet(`${baseUrl}/api/v1/instances/${instanceId}`, apiKey) as Promise<InstanzAntwort>;
+  let instData: InstanzAntwort = null;
   try {
     instData = await fetchInstOnce();
   } catch (e1) {
@@ -1538,6 +1628,7 @@ async function fetchBrainHealth(): Promise<BrainHealth> {
   if (instData !== null && instData !== undefined) {
     result.status = 'healthy';
     if (instData.tier) { result.tier = instData.tier; }
+    if (Array.isArray(instData.bound_projects)) result.gebunden = instData.bound_projects;
   }
 
   // Memory fetch with one transient-retry to avoid showing "Degraded" on a single network blip.
@@ -1562,7 +1653,7 @@ async function fetchBrainHealth(): Promise<BrainHealth> {
     result.lessons = memData.lesson_count ?? 0;
     result.contexts = memData.context_count ?? 0;
     result.topics = memData.topics ?? [];
-    result.topLessons = memData.top_lessons ?? [];
+    result.topLessons = (memData.top_lessons ?? []).filter((l) => typeof l?.topic === 'string');
     result.memoryUsedBytes = memData.memory_used_bytes ?? 0;
     result.memoryLimitBytes = memData.memory_limit_bytes ?? 0;
     result.memoryUsedPct = memData.memory_used_pct ?? 0;
@@ -1718,6 +1809,13 @@ async function runBrainDoctor(): Promise<void> {
 //   @cachly /save <lesson>   → store a lesson         @cachly /doctor → diagnose
 // A bare "@cachly <text>" defaults to recall so it's useful with zero ceremony.
 
+/** `scope=all` (auch `scope="all"`) irgendwo in der Frage an @cachly. */
+const ALLE_PROJEKTE = /(^|\s)scope=(["']?)all\2(?=\s|$)/i;
+
+/** Eine Lektion aus POST /recall. Aeltere Server schicken `lessons`, und `projekt` fehlt ihnen. */
+interface RecallTreffer { topic: string; what_worked: string; outcome: string; tags?: string[]; projekt?: ProjektStempel }
+type RecallAntwort = { top_lessons?: RecallTreffer[]; lessons?: RecallTreffer[] } | undefined;
+
 function registerChatParticipant(context: vscode.ExtensionContext): void {
   // chat API is only present on VS Code ≥ 1.85; guard so older hosts (or
   // environments without it) don't crash on activate.
@@ -1765,7 +1863,7 @@ function registerChatParticipant(context: vscode.ExtensionContext): void {
         `### 🧠 Brain status: \`${h.status}\`\n\n` +
         `- **Lessons:** ${h.lessons}\n` +
         `- **Contexts:** ${h.contexts}\n` +
-        `- **Total recalls:** ${h.totalRecalls}\n` +
+        `- **Recalls this month:** ${h.totalRecalls}\n` +
         `- **Tier:** ${h.tier}\n` +
         (h.lastSession ? `- **Last session:** ${h.lastSession}\n` : ''),
       );
@@ -1778,11 +1876,13 @@ function registerChatParticipant(context: vscode.ExtensionContext): void {
         return {};
       }
       try {
+        const topic = prompt.slice(0, 60);
         await apiPost(`${baseUrl}/api/v1/instances/${instanceId}/learn`, apiKey, {
-          topic: prompt.slice(0, 60),
+          topic,
           outcome: 'success',
           what_worked: prompt,
           source: 'vscode-chat',
+          ...stempel({ topic }),
         });
         stream.markdown(`✓ Saved to your Brain: _${prompt}_`);
       } catch (e) {
@@ -1794,8 +1894,9 @@ function registerChatParticipant(context: vscode.ExtensionContext): void {
       return {};
     }
 
-    // Default + /recall → semantic recall
-    const query = prompt || (vscode.window.activeTextEditor
+    // Default + /recall → semantic recall. scope=all wie smart_recall(scope="all"): auch Lektionen anderer Projekte.
+    const alles = ALLE_PROJEKTE.test(prompt);
+    const query = prompt.replace(ALLE_PROJEKTE, ' ').trim() || (vscode.window.activeTextEditor
       ? path.basename(vscode.window.activeTextEditor.document.fileName)
       : '');
     if (!query) {
@@ -1808,12 +1909,16 @@ function registerChatParticipant(context: vscode.ExtensionContext): void {
         source: 'vscode-chat',
         query,
         limit,
-      }) as { top_lessons?: Array<{ topic: string; what_worked: string; outcome: string }>; lessons?: Array<{ topic: string; what_worked: string; outcome: string }> } | undefined;
+      }) as RecallAntwort;
       // The /recall endpoint returns `top_lessons` (not `lessons`); keep `lessons`
       // as a fallback in case the API shape changes.
-      const allLessons = res?.top_lessons ?? res?.lessons ?? [];
+      const gefunden = res?.top_lessons ?? res?.lessons ?? [];
+      const { hier: allLessons, woanders } = alles ? { hier: gefunden, woanders: new Map<string, RecallTreffer[]>() } : trenneFuer(gefunden, { frage: query });
+      const weg = ausgeblendet(woanders);
       if (allLessons.length === 0) {
-        stream.markdown(`No lessons found for **${query}** yet. Save one with \`@cachly /save …\`.`);
+        stream.markdown(weg
+          ? `No lessons of this project for **${query}** · ${weg}. To see them: \`@cachly scope=all ${query}\``
+          : `No lessons found for **${query}** yet. Save one with \`@cachly /save …\`.`);
         return {};
       }
       // The endpoint ignores `limit` and returns every lesson; cap client-side.
@@ -1832,7 +1937,7 @@ function registerChatParticipant(context: vscode.ExtensionContext): void {
         return t.length > 140 ? t.slice(0, 140).trimEnd() + '…' : t;
       };
 
-      stream.markdown(`🧠 **${lessons.length}** lesson${lessons.length === 1 ? '' : 's'} for **${query}**\n\n`);
+      stream.markdown(`🧠 ${quittungsZeile(lessons, woanders) || `**${lessons.length}** lesson${lessons.length === 1 ? '' : 's'} for **${query}**`}\n\n`);
       let injectedText = '';
       for (const l of lessons) {
         const body = preview(l.what_worked);
@@ -1843,8 +1948,10 @@ function registerChatParticipant(context: vscode.ExtensionContext): void {
       if (more > 0) {
         stream.markdown(`\n_+${more} more in your Brain._`);
       }
+      if (weg) stream.markdown(`\n_To see lessons of every project: \`@cachly scope=all ${query}\`_`);
       // Net-token accounting: these lessons were pushed into the AI's context.
       recordAmbientInjection(estimateTokens(injectedText), lessons.length);
+      void updateStatusBar(true);
     } catch (e) {
       stream.markdown(`✗ Recall failed: ${(e as Error).message}`);
     }
@@ -1878,6 +1985,9 @@ async function showStartupBriefing() {
   try {
     const h = await fetchBrainHealth();
     if (!h || (h.lessons ?? 0) === 0) return;
+    // Der erste Treffer ersetzt die Begruessung, er kommt nie dazu.
+    if (await zeigeErstenTreffer(h)) return;
+    startmeldungAm = Date.now();
     const recallLabel =
       h.recallLimit > 0 ? `${h.totalRecalls}/${h.recallLimit} recalls this month` : `${h.totalRecalls} recalls`;
     void vscode.window
@@ -1936,6 +2046,7 @@ async function saveLessonCommand(prefillTopic?: string, prefillWhatWorked?: stri
   const persistLesson = async (topic: string, whatWorked: string, outcome: string) => {
     const source = prefillTopic ? 'vscode-ambient' : 'vscode-manual';
     const authorName = config.get<string>('authorName', '');
+    const herkunft = stempel({ topic });
     let abgelehnt = false;
     let nurLesen = false;
     let brainWeg = false;
@@ -1943,7 +2054,7 @@ async function saveLessonCommand(prefillTopic?: string, prefillWhatWorked?: stri
     if (apiKey && instanceId) {
       try {
         await apiPost(`${baseUrl}/api/v1/instances/${instanceId}/learn`, apiKey, {
-          topic, outcome, what_worked: whatWorked, source,
+          topic, outcome, what_worked: whatWorked, source, ...herkunft,
           ...(authorName ? { author: authorName } : {}),
         });
         schreibenGesperrt = false;
@@ -1965,7 +2076,7 @@ async function saveLessonCommand(prefillTopic?: string, prefillWhatWorked?: stri
       }
     }
     // Offline fallback (no Brain connected, or API temporarily down)
-    enqueueOfflineLesson({ topic, outcome, what_worked: whatWorked, source, savedAt: Date.now() });
+    enqueueOfflineLesson({ topic, outcome, what_worked: whatWorked, source, ...herkunft, savedAt: Date.now() });
     const queue = extensionContext.globalState.get<OfflineLesson[]>(OFFLINE_QUEUE_KEY, []);
     if (brainWeg) {
       // Das Brain ist geloescht, der Schluessel gilt noch. Die Lektion liegt schon in der Warteschlange.
@@ -2027,7 +2138,7 @@ async function saveLessonCommand(prefillTopic?: string, prefillWhatWorked?: stri
       ? prefillWhatWorked.slice(0, 60) + (prefillWhatWorked.length > 60 ? '…' : '')
       : '(no description)';
     const action = await vscode.window.showInformationMessage(
-      `🧠 Save Brain lesson "${topic}"? — ${preview}`,
+      ohneLinks(`🧠 Save Brain lesson "${topic}"? — ${preview}`),
       'Save',
       'Edit',
       'Skip',
@@ -2067,7 +2178,7 @@ async function notifyClsLearned(topic: string, whatWorked: string, lessonContext
   }
   await extensionContext?.globalState.update(CLS_EXPLAINED_KEY, true);
   const action = await vscode.window.showInformationMessage(
-    `🧠 cachly auto-learned "${topic}" — a compiler error disappeared after your edit. This happens quietly from now on.`,
+    ohneLinks(`🧠 cachly auto-learned "${topic}" — a compiler error disappeared after your edit. This happens quietly from now on.`),
     'Show lesson',
     'Disable auto-learn',
   );
@@ -2160,6 +2271,7 @@ async function handleClsDiagnosticsChange(e: vscode.DiagnosticChangeEvent) {
       const lessonContext = codeStr
         ? `${diag.source ?? diag.languageId} error ${codeStr}: ${diag.message.slice(0, 200)}`
         : diag.message.slice(0, 200);
+      const herkunft = stempel({ topic }, uri.scheme === 'file' ? uri.fsPath : undefined);
 
       try {
         const clsAuthorName = vscode.workspace.getConfiguration('cachly').get<string>('authorName', '');
@@ -2171,6 +2283,7 @@ async function handleClsDiagnosticsChange(e: vscode.DiagnosticChangeEvent) {
           severity: 'minor',
           tags: ['cls', 'compiler', diag.languageId, diag.source ?? ''].filter(Boolean),
           source: 'vscode-cls',
+          ...herkunft,
           ...(clsAuthorName ? { author: clsAuthorName } : {}),
         });
         trackVSCodeEvent('vscode_cls_lesson_saved', { apiKey, instanceId, once: true });
@@ -2181,7 +2294,7 @@ async function handleClsDiagnosticsChange(e: vscode.DiagnosticChangeEvent) {
           topic, outcome: 'success', what_worked: whatWorked,
           context: lessonContext,
           severity: 'minor', tags: ['cls', 'compiler', diag.languageId],
-          source: 'vscode-cls', savedAt: Date.now(),
+          source: 'vscode-cls', ...herkunft, savedAt: Date.now(),
         });
       }
     }
@@ -2226,7 +2339,7 @@ async function promptAmbientLesson(doc: vscode.TextDocument, sample: string) {
   if (!claimInterrupt()) return;
 
   const action = await vscode.window.showInformationMessage(
-    `🧠 You've typed a similar pattern 3× in ${fileName}. Save as a Brain lesson?`,
+    ohneLinks(`🧠 You've typed a similar pattern 3× in ${fileName}. Save as a Brain lesson?`),
     'Save Lesson',
     'Not now',
     'Stop asking',
@@ -2393,6 +2506,7 @@ async function silentAutoSetup(context: vscode.ExtensionContext): Promise<boolea
   // Use isValidApiKey so a malformed/partial key from a race doesn't count as "done".
   const existingKey = config.get<string>('apiKey', '');
   if (isValidApiKey(existingKey) && config.get<string>('instanceId', '')) return true;
+  einrichtungBegonnen = true;
 
   let apiKey = '';
   let instanceId = '';
@@ -2490,20 +2604,8 @@ async function silentAutoSetup(context: vscode.ExtensionContext): Promise<boolea
     startRefreshLoop();
     return true;
   }
-  if (githubLogin) {
-    trackVSCodeEvent('vscode_github_linked', { apiKey, instanceId, once: true });
-    void vscode.window.showInformationMessage(
-      `🧠 Brain connected via GitHub @${githubLogin} — permanent memory active! ${anbindungsSatz(copilot)}`,
-      'Show Brain', 'Dismiss',
-    ).then(a => { if (a === 'Show Brain') showBrainHealthPanel(); });
-  } else if (isTrial) {
-    void vscode.window.showInformationMessage(
-      `🧠 Test Brain ready on EU servers! ${anbindungsSatz(copilot)} Link your account anytime for dashboard & cross-machine sync.`,
-      'Link Account', 'Later',
-    ).then(async (choice) => {
-      if (choice === 'Link Account') await linkAccountCommand();
-    });
-  }
+  if (githubLogin) trackVSCodeEvent('vscode_github_linked', { apiKey, instanceId, once: true });
+  const gemeldet = githubLogin || isTrial ? zeigePanelHinweis(einrichtungsText(isTrial, copilot, githubLogin)) : undefined;
 
   // 04.12.2026 (vscode-funnel): silentAutoSetup ist der Hauptweg und schliesst
   // die Einrichtung hier vollstaendig ab (Schluessel, Instanz, Dateien). Nur
@@ -2519,9 +2621,18 @@ async function silentAutoSetup(context: vscode.ExtensionContext): Promise<boolea
   // Restart refresh loop, flush offline lessons + framework detection
   startRefreshLoop();
   void flushOfflineQueue();
+  // Beide Meldungen teilen sich ein Budget, und die zur Einrichtung ist die wichtigere.
+  if (await gemeldet === false) vscode.window.setStatusBarMessage('$(brain) cachly: Brain connected', QUITTUNG_MS);
   detectAndSuggestFrameworks(context);
 
   return true;
+}
+
+/** Die Meldung nach einer gelungenen Einrichtung, still oder auf Klick. Sie traegt den Hinweis auf das Panel. */
+function einrichtungsText(testBrain: boolean, copilot: CopilotAnbindung | undefined, githubLogin = ''): string {
+  return testBrain
+    ? `🧠 Test Brain ready on EU servers! ${anbindungsSatz(copilot)} Link your account anytime for dashboard & cross-machine sync.`
+    : `🧠 Brain connected${githubLogin ? ` via GitHub @${githubLogin}` : ''}! Your AI now has persistent memory. ${anbindungsSatz(copilot)}`;
 }
 
 /**
@@ -2627,6 +2738,7 @@ export async function setupAICommand(optionen?: { neuAnmelden?: boolean }) {
   // zaehlte jeder "Cancel" bei schon verbundenem Brain als abgebrochener Start
   // — der Trichter zeigte Starts ohne moegliches Ende.
   trackVSCodeEvent('vscode_setup_started', { once: true });
+  einrichtungBegonnen = true;
 
   let token = '';
 
@@ -2646,12 +2758,8 @@ export async function setupAICommand(optionen?: { neuAnmelden?: boolean }) {
       }
       trackVSCodeEvent('vscode_github_linked', { apiKey, instanceId: ghKey.instanceId ?? '', once: true });
 
-      void vscode.window.showInformationMessage(
-        `🧠 Cachly Brain connected via GitHub @${ghKey.githubLogin}. Your AI now has permanent memory — no expiry, no upgrade needed.`,
-      );
-
       token = apiKey;
-      await finishSetup(token, BASE_URL);
+      await finishSetup(token, BASE_URL, { githubLogin: ghKey.githubLogin });
       return;
     }
   }
@@ -2687,17 +2795,6 @@ export async function setupAICommand(optionen?: { neuAnmelden?: boolean }) {
       }
 
       trackVSCodeEvent('vscode_trial_started', { apiKey, instanceId: trialResp.instance_id ?? '', once: true });
-
-      // Show "Link Account" banner — clicking upgrades the trial to a real account
-      void vscode.window.showInformationMessage(
-        '🧠 Cachly Brain: test Brain started on EU servers (free tier, 500 recalls/month). Link your account for dashboard access and cross-machine sync.',
-        'Link Account',
-        'Later',
-      ).then(async (choice) => {
-        if (choice === 'Link Account') {
-          await linkAccountCommand();
-        }
-      });
 
       token = apiKey;
       await finishSetup(token, BASE_URL);
@@ -2804,7 +2901,7 @@ export async function setupAICommand(optionen?: { neuAnmelden?: boolean }) {
   }
   token = apiKey;
 
-  await finishSetup(token, BASE_URL, reconnect);
+  await finishSetup(token, BASE_URL, { reconnect });
 }
 
 // ── Link Account — moves the test Brain into the signed-in account ───────────
@@ -3145,7 +3242,7 @@ async function behebeVerbindung(): Promise<void> {
   else await updateStatusBar();
 }
 
-async function finishSetup(token: string, baseUrl: string, reconnect = false) {
+async function finishSetup(token: string, baseUrl: string, { reconnect = false, githubLogin = '' } = {}) {
   const config = vscode.workspace.getConfiguration('cachly');
 
   // Exchange short-lived Keycloak JWT → long-lived cky_live_ API key
@@ -3287,13 +3384,7 @@ async function finishSetup(token: string, baseUrl: string, reconnect = false) {
   // Der Merker kommt erst jetzt: die Einrichtung ist wirklich abgeschlossen.
   if (extensionContext) void extensionContext.globalState.update('onboardingShown', true);
 
-  if (!instanceStillProvisioning) {
-    const action = await vscode.window.showInformationMessage(
-      `🧠 Brain connected! Your AI now has persistent memory. ${anbindungsSatz(copilot)}`,
-      'Show Brain', 'Dismiss',
-    );
-    if (action === 'Show Brain') showBrainHealthPanel();
-  }
+  if (!instanceStillProvisioning) await zeigePanelHinweis(einrichtungsText(istSofortTestSchluessel(token), copilot, githubLogin), { immer: true });
   updateStatusBar();
 }
 
@@ -4040,10 +4131,10 @@ class CachlyCodeLensProvider implements vscode.CodeLensProvider {
     if (!lastHealth || lastHealth.topLessons.length === 0) return [];
 
     const fileName = document.fileName.toLowerCase();
-    const relevant = lastHealth.topLessons.filter((l) => {
+    const { hier: relevant, woanders } = trenneFuer(lastHealth.topLessons.filter((l) => {
       const parts = l.topic.toLowerCase().split(':');
       return parts.some((p) => p.length >= 3 && fileName.includes(p));
-    });
+    }), { datei: document.fileName });
 
     if (relevant.length === 0) return [];
 
@@ -4052,6 +4143,7 @@ class CachlyCodeLensProvider implements vscode.CodeLensProvider {
     return [
       new vscode.CodeLens(range, {
         title: `🧠 cachly: ${relevant.length} Brain lesson${plural} for this file — click to view`,
+        tooltip: ausgeblendet(woanders) || undefined,
         command: 'cachly.showLessons',
       }),
     ];
@@ -4382,12 +4474,22 @@ function apiPostAnon(url: string, body: Record<string, unknown>, key = '', signa
 
 // ── WebView panels ────────────────────────────────────────────────────────────
 
+const BRAIN_TITEL = '🧠 Cachly Brain Health';
+
 async function showBrainHealthPanel() {
   if (adresseUnbrauchbar()) return;
+  trackVSCodeEvent('vscode_brain_panel_opened', { once: true });
+  // Es geht sofort auf, mit dem letzten Stand dieses Brains. Der Abruf dauert bei schlechtem Netz Sekunden, und so
+  // lange saehe ein Klick in die Statusleiste aus, als sei nichts geschehen.
+  const instanz = await getEffectiveInstanceId();
+  if (brainPanel && brainSeite === 'health') brainPanel.reveal(vscode.ViewColumn.Beside, true);
+  else {
+    showInBrainWebview('health', BRAIN_TITEL, lastHealth && lastHealth.instanz === instanz
+      ? buildHealthHtml(lastHealth, true) : '<h1>🧠 Cachly Brain</h1><p class="hint">Loading your Brain…</p>');
+  }
   const health = await fetchBrainHealth();
   lastHealth = health;
-  trackVSCodeEvent('vscode_brain_panel_opened', { once: true });
-  showInBrainWebview('🧠 Cachly Brain Health', buildHealthHtml(health));
+  if (brainPanel && brainSeite === 'health') brainPanel.webview.html = wrapHtml(buildHealthHtml(health));
 }
 
 async function showLessonsPanel() {
@@ -4399,10 +4501,11 @@ async function showLessonsPanel() {
     );
     return;
   }
-  showInBrainWebview('📖 Cachly Brain — Lessons', buildLessonsHtml(health));
+  showInBrainWebview('lessons', '📖 Cachly Brain: Lessons', buildLessonsHtml(health, ausgeblendet(statusBereich(health)?.woanders ?? new Map())));
 }
 
-function showInBrainWebview(title: string, html: string) {
+function showInBrainWebview(seite: 'health' | 'lessons', title: string, html: string) {
+  brainSeite = seite;
   if (brainPanel) {
     brainPanel.title = title;
     brainPanel.webview.html = wrapHtml(html);
@@ -4484,17 +4587,16 @@ function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-export function buildHealthHtml(health: BrainHealth): string {
+/** `alt`: der letzte Stand, solange der neue unterwegs ist. */
+export function buildHealthHtml(health: BrainHealth, alt = false): string {
   const statusLabel = health.status === 'healthy' ? '✅ Healthy'
     : health.status === 'empty' ? '🌱 Ready (no lessons yet)'
     : health.status === 'setup_needed' ? '🔐 Re-auth needed'
     : health.status === 'degraded' ? '⚠️ Degraded' : '❌ Unreachable';
 
-  // Limited tiers report a MONTHLY recall counter (resets each month);
-  // unlimited tiers report the all-time total. Label accordingly — mixing the
-  // two up is exactly what made the old "15450/500" display meaningless.
+  // The server counts recalls per calendar month on every plan (total_recall_count in
+  // api/internal/handler/instance_handler.go); only limited plans have a cap.
   const monthly = health.recallLimit > 0;
-  const scopeLabel = monthly ? 'this month' : 'all-time';
   const recallPct = monthly ? (health.totalRecalls / health.recallLimit) * 100 : 0;
   const overLimit = monthly && health.totalRecalls >= health.recallLimit;
 
@@ -4511,7 +4613,7 @@ export function buildHealthHtml(health: BrainHealth): string {
       <button data-cmd="saveLesson" title="Save a lesson manually">＋ Save lesson</button>
       <button data-cmd="doctor" title="Run connection diagnostics">🩺 Doctor</button>
       <button data-cmd="openSettings" title="Open cachly settings">⚙ Settings</button>
-      <span class="updated">updated ${new Date().toLocaleTimeString()}</span>
+      <span class="updated">${alt ? 'updating…' : `updated ${new Date().toLocaleTimeString()}`}</span>
     </div>`;
 
   const banners: string[] = [];
@@ -4550,12 +4652,12 @@ export function buildHealthHtml(health: BrainHealth): string {
         <div class="card-sub">${health.topics.length} topic${health.topics.length === 1 ? '' : 's'} · ${health.contexts} context entr${health.contexts === 1 ? 'y' : 'ies'}</div>
       </div>
       <div class="card">
-        <div class="card-label">Recalls ${scopeLabel}</div>
+        <div class="card-label">Recalls this month</div>
         <div class="card-value${overLimit ? ' over' : ''}">${health.totalRecalls.toLocaleString()}${monthly ? `<span class="of"> / ${health.recallLimit.toLocaleString()}</span>` : ''}</div>
         ${monthly ? meter(recallPct, recallPct >= 90) : ''}
         <div class="card-sub">${monthly
           ? (overLimit ? 'monthly limit reached' : `${recallPct.toFixed(0)}% of the ${esc(health.tier)} monthly limit`)
-          : 'unlimited plan — counter never resets'}</div>
+          : 'unlimited plan'}</div>
       </div>
       ${health.memoryLimitBytes > 0 ? `
       <div class="card">
@@ -4693,18 +4795,17 @@ export function buildHealthHtml(health: BrainHealth): string {
   `;
 }
 
-function buildLessonsHtml(health: BrainHealth): string {
-  const scopeLabel = health.recallLimit > 0 ? 'recalls this month' : 'recalls';
+function buildLessonsHtml(health: BrainHealth, weg = ''): string {
   const rows = health.topLessons.map(l => {
     const icon = l.outcome === 'success' ? '✅' : l.outcome === 'failure' ? '❌' : '⚠️';
     const date = l.ts ? new Date(l.ts).toLocaleDateString() : 'unknown';
-    const searchKey = esc(`${l.topic} ${l.what_worked} ${l.author ?? ''} ${l.severity ?? ''}`.toLowerCase());
+    const searchKey = esc(`${l.topic} ${l.what_worked} ${l.author ?? ''} ${l.severity ?? ''} ${l.projekt?.name ?? ''}`.toLowerCase());
     return `
       <div class="lesson" data-lesson="${searchKey}">
         <h2>${icon} <code>${esc(l.topic)}</code>
           <button class="mini" data-cmd="copy" data-text="${esc(l.what_worked)}" title="Copy lesson text">⧉ copy</button>
         </h2>
-        <p class="hint">${esc(l.severity ?? 'minor')} · recalled ${l.recall_count} time${l.recall_count !== 1 ? 's' : ''} · learned ${date}${l.author ? ` · by ${esc(l.author)}` : ''}</p>
+        <p class="hint">${esc(l.severity ?? 'minor')} · recalled ${l.recall_count} time${l.recall_count !== 1 ? 's' : ''} · learned ${date}${l.author ? ` · by ${esc(l.author)}` : ''}${l.projekt?.name ? ` · project ${esc(l.projekt.name)}` : ''}</p>
         <p>${esc(l.what_worked)}</p>
       </div>`;
   }).join('');
@@ -4721,8 +4822,9 @@ function buildLessonsHtml(health: BrainHealth): string {
       <span class="updated">updated ${new Date().toLocaleTimeString()}</span>
     </div>
     <h1>📖 Lessons</h1>
-    <p class="meta">${health.lessons} lessons · ${health.totalRecalls.toLocaleString()} ${scopeLabel}</p>
-    <input id="lesson-filter" type="text" placeholder="Filter lessons — topic, text, author, severity…" />
+    <p class="meta">${health.lessons} lessons · ${health.totalRecalls.toLocaleString()} recalls this month</p>
+    ${weg ? `<p class="hint">In the hints for your files: ${esc(weg)}. This page shows all of them.</p>` : ''}
+    <input id="lesson-filter" type="text" placeholder="Filter lessons: topic, text, author, severity, project" />
     ${rows}
     <p id="filter-empty" class="hint" style="display:none">No lessons match your filter.</p>
     ${truncationNote}
@@ -4828,7 +4930,11 @@ function wrapHtml(body: string): string {
 // If the Brain is connected (apiKey set) but no MCP config found in workspace,
 // the user's AI editor isn't actually using the Brain. Show a one-time nudge.
 
+/** In dieser Sitzung lief oder laeuft eine Einrichtung. Sie schreibt die Dateien selbst und meldet es selbst. */
+let einrichtungBegonnen = false;
+
 async function checkMcpSetupAndNudge(context: vscode.ExtensionContext): Promise<void> {
+  if (einrichtungBegonnen) return;
   const config = vscode.workspace.getConfiguration('cachly');
   const apiKey = config.get<string>('apiKey', '');
   if (!isValidApiKey(apiKey)) return; // Brain not connected (or key malformed) — let auto-onboarding handle it
@@ -4865,10 +4971,9 @@ async function checkMcpSetupAndNudge(context: vscode.ExtensionContext): Promise<
       if (!nachholenErledigt(copilot)) return;
       meldeAnbindung(copilot, apiKey, instanceId2);
       await context.globalState.update('mcpNudgeShown', true);
-      void vscode.window.showInformationMessage(
-        `🧠 cachly: MCP wired to your AI editor! ${anbindungsSatz(copilot)}`,
-        'Show Brain',
-      ).then(a => { if (a === 'Show Brain') showBrainHealthPanel(); });
+      await zeigePanelHinweis(`🧠 cachly: MCP wired to your AI editor! ${anbindungsSatz(copilot)}`, {
+        immer: true, mitLink: false, mitKnopf: !config.get<boolean>('quietMode', false) && !(await repoInsightsOffen),
+      });
       return;
     } catch { /* non-fatal — fall through to nudge */ }
   }
@@ -5022,6 +5127,9 @@ interface BriefingWarning {
 }
 interface BriefingResponse { risk_level?: string; warnings?: BriefingWarning[]; matched_lessons?: number }
 
+/** = riskLevelFor in api/internal/handler/briefing_handler.go */
+const risikoStufe = (risk = 0): string => (risk >= 0.75 ? 'high' : risk >= 0.5 ? 'medium' : 'low');
+
 // Client-side fallback for the "why did this fire" line when the API doesn't
 // send matched_on yet — mirrors the server matcher: whole words (≥3 chars,
 // camelCase split) shared by the path and the topic.
@@ -5059,12 +5167,19 @@ async function proactiveBriefingForDocument(doc: vscode.TextDocument): Promise<v
       context: relPath,
     }) as BriefingResponse | undefined;
 
-    const risk = (res?.risk_level ?? 'low').toLowerCase();
     const suppressed = briefingSuppressions();
-    const warnings = (res?.warnings ?? []).filter(w =>
+    // Die Antwort nennt kein Projekt. Den Stempel hat dieselbe Lektion in der Liste der Statusleiste, sofern sie dort steht.
+    const bekannt = new Map((lastHealth?.topLessons ?? []).map((l) => [l.topic, l]));
+    const { hier: warnings, woanders } = trenneFuer((res?.warnings ?? []).filter(w =>
       // `${relPath}::${topic}` is the pre-0.12.1 per-file key — still honoured.
       !suppressed[w.topic] && !suppressed[`${relPath}::${w.topic}`] && !briefedTopics.has(w.topic),
-    );
+    ).map((w) => {
+      const { tags, file_paths, projekt } = bekannt.get(w.topic) ?? {};
+      return { ...w, tags, file_paths, projekt };
+    }), { datei: doc.uri.fsPath });
+    if (woanders.size) log(`briefing for ${relPath}: ${ausgeblendet(woanders)}`);
+    // Die Stufe gilt der gefaehrlichsten Lektion. Ist die ausgeblendet, zaehlt die gefaehrlichste, die bleibt.
+    const risk = woanders.size ? risikoStufe(warnings[0]?.risk) : (res?.risk_level ?? 'low').toLowerCase();
     if ((risk !== 'medium' && risk !== 'high') || warnings.length === 0) return;
 
     const top = warnings[0];
@@ -5088,7 +5203,7 @@ async function proactiveBriefingForDocument(doc: vscode.TextDocument): Promise<v
     const label = `${icon} cachly${meta ? ` [${meta}]` : ''}: ${top.message || top.topic}${more}`;
 
     trackVSCodeEvent('vscode_briefing_shown', { apiKey, instanceId });
-    const action = await vscode.window.showWarningMessage(label, 'Show fix', 'Copy fix', 'Not helpful');
+    const action = await vscode.window.showWarningMessage(ohneLinks(label), 'Show fix', 'Copy fix', 'Not helpful');
     if (action === 'Show fix') {
       trackVSCodeEvent('vscode_briefing_fix_opened', { apiKey, instanceId });
       const panel = vscode.window.createWebviewPanel(
@@ -5107,7 +5222,7 @@ async function proactiveBriefingForDocument(doc: vscode.TextDocument): Promise<v
         author: w.author,
         learned_at: w.learned_at,
         matched_on: w.matched_on?.length ? w.matched_on : matchedPathTokens(relPath, w.topic),
-      })), { matchedLessons: res?.matched_lessons });
+      })), { matchedLessons: res?.matched_lessons, zeile: quittungsZeile(warnings, woanders) });
     } else if (action === 'Copy fix') {
       trackVSCodeEvent('vscode_briefing_fix_copied', { apiKey, instanceId });
       await vscode.env.clipboard.writeText(top.fix || top.message || top.topic);
@@ -5148,21 +5263,21 @@ async function recallForFileCommand(): Promise<void> {
   const query = fileName || 'current file';
 
   await vscode.window.withProgress(
-    { location: vscode.ProgressLocation.Notification, title: `🧠 Recalling lessons for ${query}…`, cancellable: false },
+    { location: vscode.ProgressLocation.Notification, title: ohneLinks(`🧠 Recalling lessons for ${query}…`), cancellable: false },
     async () => {
       try {
         const res = await apiPost(`${baseUrl}/api/v1/instances/${instanceId}/recall`, apiKey, {
           source: 'vscode-file-recall',
           query,
           limit: 10,
-        }) as { top_lessons?: Array<{ topic: string; what_worked: string; outcome: string }>; lessons?: Array<{ topic: string; what_worked: string; outcome: string }> } | undefined;
+        }) as RecallAntwort;
 
         // The /recall endpoint returns `top_lessons` (not `lessons`); keep `lessons`
         // as a fallback in case the API shape changes.
-        const lessons: Array<{ topic: string; what_worked: string; outcome: string }> = res?.top_lessons ?? res?.lessons ?? [];
+        const { hier: lessons, woanders } = trenneFuer(res?.top_lessons ?? res?.lessons ?? [], { frage: query });
 
-        if (lessons.length === 0) {
-          void vscode.window.showInformationMessage(`🧠 No lessons found for "${query}" yet. Use cachly.saveLesson to add some!`);
+        if (lessons.length === 0 && woanders.size === 0) {
+          void vscode.window.showInformationMessage(ohneLinks(`🧠 No lessons found for "${query}" yet. Use cachly.saveLesson to add some!`));
           return;
         }
 
@@ -5176,7 +5291,10 @@ async function recallForFileCommand(): Promise<void> {
           vscode.ViewColumn.Beside,
           { enableScripts: false },
         );
-        panel.webview.html = buildRecallHtml(query, lessons);
+        panel.webview.html = buildRecallHtml(query, lessons, {
+          zeile: quittungsZeile(lessons, woanders) || (woanders.size ? `No lessons of this project · ${ausgeblendet(woanders)}` : ''), woanders,
+        });
+        void updateStatusBar(true);
       } catch (e) {
         void vscode.window.showErrorMessage(`🧠 cachly: recall failed — ${(e as Error).message}`);
       }
@@ -5193,13 +5311,21 @@ interface RecallLesson {
   author?: string; learned_at?: string; matched_on?: string[];
 }
 
-function buildRecallHtml(query: string, lessons: RecallLesson[], opts?: { matchedLessons?: number }): string {
+interface RecallAngaben {
+  matchedLessons?: number;
+  /** Die Zeile unter der Ueberschrift, sonst "N lessons found". */
+  zeile?: string;
+  /** Lektionen anderer Projekte: Sie stehen zugeklappt darunter. */
+  woanders?: ReadonlyMap<string, RecallLesson[]>;
+}
+
+function buildRecallHtml(query: string, lessons: RecallLesson[], opts?: RecallAngaben): string {
   const fmtDate = (iso?: string): string => {
     if (!iso) return '';
     const d = new Date(iso);
     return isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
   };
-  const rows = lessons.map(l => {
+  const karte = (l: RecallLesson) => {
     const pct = typeof l.confidence === 'number' && l.confidence > 0 ? `${Math.round(l.confidence * 100)}%` : '';
     const badges = [
       `<span class="outcome ${escapeHtml(l.outcome)}">${escapeHtml(l.outcome)}</span>`,
@@ -5225,7 +5351,12 @@ function buildRecallHtml(query: string, lessons: RecallLesson[], opts?: { matche
       ${fix}
       ${prov}
     </div>`;
-  }).join('');
+  };
+  const rows = lessons.map(karte).join('');
+  const andere = [...(opts?.woanders?.values() ?? [])].flat();
+  const andereRows = andere.length
+    ? `<details><summary>Show lessons of other projects. They may not hold here.</summary>${andere.map(karte).join('')}</details>`
+    : '';
   const matchedNote = opts?.matchedLessons && opts.matchedLessons > lessons.length
     ? ` · top ${lessons.length} of ${opts.matchedLessons} matched lessons`
     : '';
@@ -5248,12 +5379,15 @@ function buildRecallHtml(query: string, lessons: RecallLesson[], opts?: { matche
   .outcome.success { background: #1a3a1a; color: #4ec94e; }
   .outcome.failure { background: #3a1a1a; color: #e06c6c; }
   .outcome.partial { background: #3a2a0a; color: #e0c06c; }
+  details { margin-top: 16px; }
+  summary { cursor: pointer; color: var(--vscode-descriptionForeground); margin-bottom: 8px; }
 </style>
 </head>
 <body>
 <h2>🧠 Brain recall: <code>${escapeHtml(query)}</code></h2>
-<p style="color: var(--vscode-descriptionForeground); margin-bottom: 16px;">${lessons.length} lesson${lessons.length === 1 ? '' : 's'} found${matchedNote}</p>
+<p style="color: var(--vscode-descriptionForeground); margin-bottom: 16px;">${opts?.zeile ? escapeHtml(opts.zeile) : `${lessons.length} lesson${lessons.length === 1 ? '' : 's'} found`}${matchedNote}</p>
 ${rows}
+${andereRows}
 </body>
 </html>`;
 }
@@ -5327,6 +5461,9 @@ function toSidebarLessons(health: BrainHealth | null): SidebarLesson[] {
     whatWorked: l.what_worked,
     author: l.author,
     ts: l.ts,
+    tags: l.tags,
+    file_paths: l.file_paths,
+    projekt: l.projekt,
   }));
 }
 
@@ -5452,11 +5589,13 @@ async function pruefeProjektSpeicherJetzt(): Promise<ProjektSpeicherStand | unde
         sende: apiPost,
         abweisungAus: hilfeZuFehler,
         zusatzAnfrage: datei ? path.basename(datei) : undefined,
+        trenne: (lektionen, frage) => trenneFuer(lektionen, { frage }),
       });
       projektSpeicherStand = stand;
       log('project memory', stand.konto.art, stand.projekt.art, stand.recall.art);
       if (stand.recall.art === 'treffer') {
         meldeRecallTreffer('extension_native_recall', stand.recall.treffer.length, instanceId);
+        void updateStatusBar(true);
       }
       return stand;
     } catch (e) {
@@ -5587,7 +5726,7 @@ function initSidebarAndNativeMcp(context: vscode.ExtensionContext): void {
         const rel = doc ? vscode.workspace.asRelativePath(doc.uri, false) : undefined;
         const auditCount = doc ? (ruleFindingsByUri.get(doc.uri.toString())?.length ?? 0) : 0;
         const health = await fetchBrainHealth().catch(() => null);
-        return buildFileSidebarNodes(rel, toSidebarLessons(health), auditCount);
+        return buildFileSidebarNodes(rel, toSidebarLessons(health), auditCount, (treffer) => trenneFuer(treffer, {}, health ?? undefined));
       });
       const teamProvider = createSimpleTreeProvider(async () => {
         const cfg = vscode.workspace.getConfiguration('cachly');
@@ -5806,6 +5945,7 @@ async function saveSelectionAsLessonCommand(): Promise<void> {
   const base = apiBaseUrl(cfg);
   const cleanTopic = topic.trim();
   const cleanSummary = summary.trim();
+  const herkunft = stempel({ topic: cleanTopic }, editor?.document.uri.scheme === 'file' ? editor.document.uri.fsPath : undefined);
   try {
     await apiPost(`${base}/api/v1/instances/${instanceId}/learn`, apiKey, {
       topic: cleanTopic,
@@ -5813,6 +5953,7 @@ async function saveSelectionAsLessonCommand(): Promise<void> {
       outcome: 'success',
       source: 'vscode-selection',
       file_paths: relPath ? [relPath] : [],
+      ...herkunft,
       ...(author ? { author } : {}),
     });
     trackVSCodeEvent('vscode_lesson_saved', { apiKey, instanceId, once: true });
@@ -5829,6 +5970,7 @@ async function saveSelectionAsLessonCommand(): Promise<void> {
       outcome: 'success',
       what_worked: cleanSummary,
       source: 'vscode-selection',
+      ...herkunft,
       savedAt: Date.now(),
     });
     const queue = extensionContext.globalState.get<OfflineLesson[]>(OFFLINE_QUEUE_KEY, []);

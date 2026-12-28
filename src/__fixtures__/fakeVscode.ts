@@ -37,6 +37,10 @@ function frischerZustand() {
   /** Container, WSL oder SSH (env.remoteName), z. B. 'dev-container'. */
   remoteName: undefined as string | undefined,
   aktiveDatei: undefined as string | undefined,
+  /** Markierter Text in der aktiven Datei. */
+  auswahl: '',
+  /** Was der Mensch in ein Eingabefeld tippt (window.showInputBox), bekommt den vorgeschlagenen Wert. */
+  eingabe: (_wert: string | undefined): string | undefined => undefined,
   config: { 'cachly.apiUrl': OHNE_GEGENSTELLE } as Record<string, unknown>,
   /** Einstellungen des Arbeitsbereichs (Stufe workspace, `.vscode/settings.json`), Schluessel `abschnitt.name`. */
   arbeitsbereichConfig: {} as Record<string, unknown>,
@@ -49,6 +53,10 @@ function frischerZustand() {
   /** Antwort auf eine Meldung mit Knoepfen: Funktion (Text, Knoepfe) -> Knopf oder undefined. */
   antwort: (_text: string, _knoepfe: string[]): string | undefined => undefined,
   statusEintraege: [] as Statuseintrag[],
+  /** Kurze Meldungen in der Statusleiste (window.setStatusBarMessage), in der Reihenfolge ihres Erscheinens. */
+  statusMeldungen: [] as string[],
+  /** Webview-Fenster (window.createWebviewPanel), auch geschlossene. */
+  panels: [] as Panel[],
   befehle: new Map<string, (...a: unknown[]) => unknown>(),
   ausgefuehrt: [] as Array<{ id: string; args: unknown[] }>,
   vertrauenHoerer: new Set<() => void>(),
@@ -59,6 +67,17 @@ function frischerZustand() {
   /** true = der Mensch hat "Cancel" am Fortschritt geklickt (withProgress). */
   fortschrittAbgebrochen: false,
   chatTeilnehmer: [] as string[],
+  /** Was der zuletzt angemeldete Teilnehmer im Chat antwortet; siehe frageChat(). */
+  chatAntwort: undefined as ((...a: unknown[]) => unknown) | undefined,
+  /** Anbieter von CodeLens (languages.registerCodeLensProvider). */
+  linsenAnbieter: undefined as { provideCodeLenses(doc: unknown): Promise<Array<{ command?: { title: string; tooltip?: string; command: string } }>> } | undefined,
+  /** Hoerer auf geoeffnete Dokumente (workspace.onDidOpenTextDocument). */
+  dokumentHoerer: new Set<(doc: unknown) => void>(),
+  /** Hoerer auf Aenderungen im Text und an den Fehlern des Compilers; siehe fehlerBehoben(). */
+  textHoerer: new Set<(e: unknown) => void>(),
+  fehlerHoerer: new Set<(e: unknown) => void>(),
+  /** Fehler des Compilers je Datei (languages.getDiagnostics). */
+  fehler: new Map<string, unknown[]>(),
   /** Cursors eigene Schnittstelle (vscode.cursor.mcp); undefined = kein Cursor. */
   cursorMcp: undefined as
     | { registerServer: (e: unknown) => void; unregisterServer: (n: string) => void }
@@ -74,6 +93,15 @@ function frischerZustand() {
   /** Anbieter fuer Schnellkorrekturen (languages.registerCodeActionsProvider). */
   korrekturAnbieter: [] as KorrekturAnbieter[],
   };
+}
+
+/** Ein Webview-Fenster. `klicke` schickt eine Nachricht der Seite, `schliesse` ist der Klick auf das Kreuz. */
+export interface Panel {
+  titel: string;
+  webview: { html: string };
+  offen: boolean;
+  klicke(m: unknown): void;
+  schliesse(): void;
 }
 
 interface KorrekturAnbieter {
@@ -237,8 +265,14 @@ export const workspace = {
     zustand.configHoerer.add(l);
     return entsorgbar(() => zustand.configHoerer.delete(l));
   },
-  onDidChangeTextDocument: ereignis(),
-  onDidOpenTextDocument: ereignis(),
+  onDidChangeTextDocument(l: (e: unknown) => void) {
+    zustand.textHoerer.add(l);
+    return entsorgbar(() => zustand.textHoerer.delete(l));
+  },
+  onDidOpenTextDocument(l: (doc: unknown) => void) {
+    zustand.dokumentHoerer.add(l);
+    return entsorgbar(() => zustand.dokumentHoerer.delete(l));
+  },
   fs: {
     async readFile(u: { fsPath: string }) { return new Uint8Array(await fs.promises.readFile(u.fsPath)); },
     async writeFile(u: { fsPath: string }, inhalt: Uint8Array) {
@@ -265,12 +299,29 @@ export const window = {
   showInformationMessage: meldung('info'),
   showWarningMessage: meldung('warn'),
   showErrorMessage: meldung('error'),
-  showInputBox: async () => undefined,
+  showInputBox: async (o?: { value?: string }) => zustand.eingabe(o?.value),
   showQuickPick: async () => undefined,
-  setStatusBarMessage: () => entsorgbar(),
+  setStatusBarMessage: (text: string) => { zustand.statusMeldungen.push(text); return entsorgbar(); },
   withProgress: async (_o: unknown, aufgabe: (p: { report(): void }, t: { readonly isCancellationRequested: boolean }) => Promise<unknown>) =>
     aufgabe({ report: () => undefined }, { get isCancellationRequested() { return zustand.fortschrittAbgebrochen; } }),
-  createWebviewPanel: () => ({ webview: { html: '', onDidReceiveMessage: ereignis() }, onDidDispose: ereignis(), reveal: () => undefined, dispose: () => undefined }),
+  createWebviewPanel(_art: string, titel: string) {
+    const nachrichten: Array<(m: unknown) => void> = [];
+    const ende: Array<() => void> = [];
+    const schliesse = () => { if (panel.offen) { panel.offen = false; for (const l of ende) l(); } };
+    const panel: Panel = {
+      titel, webview: { html: '' }, offen: true, schliesse,
+      klicke: (m) => { for (const l of nachrichten) l(m); },
+    };
+    zustand.panels.push(panel);
+    return {
+      get title() { return panel.titel; },
+      set title(t: string) { panel.titel = t; },
+      webview: Object.assign(panel.webview, { onDidReceiveMessage: (l: (m: unknown) => void) => { nachrichten.push(l); return entsorgbar(); } }),
+      onDidDispose: (l: () => void) => { ende.push(l); return entsorgbar(); },
+      reveal: () => undefined,
+      dispose: schliesse,
+    };
+  },
   registerWebviewViewProvider(id: string, anbieter: { resolveWebviewView(v: unknown): void }) {
     zustand.webviewAnbieter.set(id, anbieter);
     return entsorgbar(() => zustand.webviewAnbieter.delete(id));
@@ -290,7 +341,8 @@ export const window = {
     });
   },
   get activeTextEditor() {
-    return zustand.aktiveDatei ? { document: { uri: uri(zustand.aktiveDatei), scheme: 'file' } } : undefined;
+    const { aktiveDatei: p, auswahl } = zustand;
+    return p ? { document: { uri: uri(p), scheme: 'file', fileName: p, getText: () => auswahl }, selection: { isEmpty: !auswahl } } : undefined;
   },
   onDidChangeActiveTextEditor(l: (e: { document: { uri: ReturnType<typeof uri>; scheme: string } }) => void) {
     zustand.editorHoerer.add(l);
@@ -312,9 +364,15 @@ export const commands = {
 };
 
 export const languages = {
-  registerCodeLensProvider: () => entsorgbar(),
-  onDidChangeDiagnostics: ereignis(),
-  getDiagnostics: () => [] as unknown[],
+  registerCodeLensProvider(_auswahl: unknown, anbieter: NonNullable<Zustand['linsenAnbieter']>) {
+    zustand.linsenAnbieter = anbieter;
+    return entsorgbar();
+  },
+  onDidChangeDiagnostics(l: (e: unknown) => void) {
+    zustand.fehlerHoerer.add(l);
+    return entsorgbar(() => zustand.fehlerHoerer.delete(l));
+  },
+  getDiagnostics: (u: { toString(): string }) => zustand.fehler.get(u.toString()) ?? [],
   createDiagnosticCollection: () => ({
     set: (u: { toString(): string }, d: Diagnostic[]) => { zustand.diagnosen.set(u.toString(), d); },
     delete: (u: { toString(): string }) => { zustand.diagnosen.delete(u.toString()); },
@@ -329,8 +387,9 @@ export const languages = {
 export const extensions = { getExtension: () => ({ packageJSON: { version: '0.0.0-test' } }) };
 export const authentication = { getSession: async () => undefined };
 export const chat = {
-  createChatParticipant(id: string) {
+  createChatParticipant(id: string, antworte?: (...a: unknown[]) => unknown) {
     zustand.chatTeilnehmer.push(id);
+    zustand.chatAntwort = antworte;
     return entsorgbar(() => { zustand.chatTeilnehmer = zustand.chatTeilnehmer.filter((i) => i !== id); });
   },
 };
@@ -372,8 +431,16 @@ export const env = {
 export function webviewOeffnen(id: string) {
   const hoerer: Array<(m: unknown) => void> = [];
   const webview = { html: '', options: {}, onDidReceiveMessage: (l: (m: unknown) => void) => { hoerer.push(l); return entsorgbar(); } };
-  zustand.webviewAnbieter.get(id)!.resolveWebviewView({ webview, onDidDispose: ereignis() });
-  return { webview, klicke: (m: unknown) => { for (const l of hoerer) l(m); } };
+  const ansicht = { webview, onDidDispose: ereignis(), title: undefined as string | undefined };
+  zustand.webviewAnbieter.get(id)!.resolveWebviewView(ansicht);
+  return { webview, titel: () => ansicht.title, klicke: (m: unknown) => { for (const l of hoerer) l(m); } };
+}
+
+/** Wie VS Code, wenn der Mensch `@cachly …` in den Chat schreibt. Ergebnis: der Text der Antwort. */
+export async function frageChat(prompt: string, command?: string): Promise<string> {
+  let text = '';
+  await zustand.chatAntwort?.({ prompt, command }, {}, { markdown: (t: string) => { text += t; }, button: () => undefined }, {});
+  return text;
 }
 
 /** Wie VS Code, wenn der Mensch auf "Trust" klickt. */
@@ -400,6 +467,19 @@ export function einstellen(schluessel: string, wert: unknown): void {
 export function dateiOeffnen(p: string): void {
   zustand.aktiveDatei = p;
   for (const l of [...zustand.editorHoerer]) l({ document: { uri: uri(p), scheme: 'file' } });
+}
+
+/** Wie VS Code, wenn ein Fehler des Compilers erscheint und nach einer Aenderung im Text wieder verschwindet. */
+export async function fehlerBehoben(p: string, meldung: string, dazwischen: () => Promise<void>): Promise<void> {
+  const u = uri(p);
+  const melde = (liste: unknown[]) => {
+    zustand.fehler.set(u.toString(), liste);
+    for (const l of [...zustand.fehlerHoerer]) l({ uris: [u] });
+  };
+  melde([{ message: meldung, severity: DiagnosticSeverity.Error, code: 'TS2345', source: 'ts' }]);
+  await dazwischen();
+  for (const l of [...zustand.textHoerer]) l({ document: { uri: u, fileName: p }, contentChanges: [] });
+  melde([]);
 }
 
 /** Wie VS Code, wenn der Mensch einen Ordner oeffnet. */

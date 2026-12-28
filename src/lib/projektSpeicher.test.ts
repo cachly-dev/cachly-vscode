@@ -129,6 +129,21 @@ describe('pruefeProjektSpeicher', () => {
     expect(reparaturFuer(s)).toBeUndefined();
   });
 
+  it('Lektionen anderer Projekte zaehlen nicht als Treffer, stehen aber gezaehlt darunter', async () => {
+    const eigene = { topic: 'deploy:shop' };
+    const fremde = [{ topic: 'a:x' }, { topic: 'b:x' }];
+    const trenne = vi.fn((l: Array<{ topic?: unknown }>) => ({ hier: l.filter((x) => x.topic === eigene.topic), woanders: new Map([['fambande', fremde]]) }));
+    const beides = await pruefeProjektSpeicher(abh({ sende: vi.fn().mockResolvedValue({ top_lessons: [...fremde, eigene] }), trenne }));
+    expect(trenne).toHaveBeenCalledWith([...fremde, eigene], 'shop');
+    expect(beides.recall).toMatchObject({ art: 'treffer', treffer: [{ titel: 'deploy:shop' }], woanders: '2 of other projects kept out (fambande 2)' });
+
+    const nurFremde = await pruefeProjektSpeicher(abh({ sende: vi.fn().mockResolvedValue({ top_lessons: fremde }), trenne }));
+    expect(nurFremde.recall).toEqual({ art: 'leer', anfrage: 'shop', woanders: '2 of other projects kept out (fambande 2)' });
+    const knoten = bauProjektSpeicherKnoten(nurFremde);
+    expect(knoten.find((k) => k.id === 'pm-woanders')).toMatchObject({ label: '2 of other projects kept out (fambande 2)', commandId: 'cachly.showLessons' });
+    expect(knoten.find((k) => k.id === 'pm-recall')!.tooltip).toContain('found only lessons of other projects');
+  });
+
   it('Recall scheitert: Reparatur versucht erneut', async () => {
     const s = await pruefeProjektSpeicher(abh({ sende: vi.fn().mockRejectedValue(fehler(500)) }));
     expect(s.recall.art).toBe('fehler');

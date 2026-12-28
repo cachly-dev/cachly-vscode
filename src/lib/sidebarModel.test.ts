@@ -5,6 +5,7 @@ import {
   buildTeamBrainNodes,
   buildTeamJoinCommand,
   matchLessonsForFile,
+  type SidebarLesson,
 } from './sidebarModel';
 
 const SAMPLE = [
@@ -31,6 +32,19 @@ describe('sidebarModel', () => {
     const hits = matchLessonsForFile('src/api/webhooks/stripe.ts', SAMPLE);
     expect(hits).toHaveLength(1);
     expect(hits[0].topic).toBe('billing:stripe-webhook-refund');
+  });
+
+  it('counts lessons of other projects below the matches and leads to all of them', () => {
+    const [stripe, k8s] = SAMPLE;
+    const trenne = (woanders: Map<string, SidebarLesson[]>) => (hits: SidebarLesson[]) => ({ hier: hits.filter((h) => h !== stripe), woanders });
+    const nodes = buildFileSidebarNodes('src/api/webhooks/stripe.ts', SAMPLE, 0, trenne(new Map([['fambande', [stripe]]])));
+    // The only match belongs to another project: the list says "none here", not nothing at all.
+    expect(nodes.map((n) => n.id)).toEqual(['no-hits', 'file-other-projects']);
+    expect(nodes[1]).toMatchObject({ label: '1 of other projects kept out (fambande 1)', description: 'show all lessons', commandId: 'cachly.showLessons' });
+
+    const both = buildFileSidebarNodes('deploy/k8s-alpine-ndots.yaml', SAMPLE, 0, trenne(new Map([['fambande', [stripe]]])));
+    expect(both.map((n) => n.id)).toEqual([`file-${k8s.topic}`, 'file-other-projects']);
+    expect(buildFileSidebarNodes('deploy/k8s-alpine-ndots.yaml', SAMPLE, 0).map((n) => n.id)).toEqual([`file-${k8s.topic}`]);
   });
 
   it('surfaces offline AI rule audit alerts at the top of For This File view', () => {

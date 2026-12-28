@@ -16,6 +16,7 @@
  * Rein und ohne `vscode`: extension.ts liefert Abruf, Anzeige und Zwischenablage.
  */
 import { createHash } from 'crypto';
+import { ohneLinks } from './meldungstext';
 
 /** Abruf je Fenster: einmal pro Minute (Abnahme B6: Hinweis <= 75 s nach dem Senden). */
 export const POSTFACH_HINWEIS_TAKT_MS = 60_000;
@@ -152,13 +153,13 @@ export function istUebergabe(n: PostfachNachricht): boolean {
 export function hinweisText(n: PostfachNachricht, an: string): string {
   const text = einzeilig(n.what_worked ?? '');
   const vorschau = text.length > POSTFACH_VORSCHAU_ZEICHEN ? `${text.slice(0, POSTFACH_VORSCHAU_ZEICHEN)}…` : text;
-  return `📬 New ${istUebergabe(n) ? 'handoff' : 'message'} from ${absenderVon(n)} for ${an}${vorschau ? `: ${vorschau}` : ''}`;
+  return ohneLinks(`📬 New ${istUebergabe(n) ? 'handoff' : 'message'} from ${absenderVon(n)} for ${an}${vorschau ? `: ${vorschau}` : ''}`);
 }
 
 /** Sammelhinweis, wenn mehr als POSTFACH_EINZELHINWEISE auf einmal kommen. */
 export function sammelText(nachrichten: ReadonlyArray<PostfachNachricht>, an: string): string {
   const von = [...new Set(nachrichten.map(absenderVon))].join(', ');
-  return `📬 ${nachrichten.length} new messages for ${an} (from ${von})`;
+  return ohneLinks(`📬 ${nachrichten.length} new messages for ${an} (from ${von})`);
 }
 
 function zeitText(iso: string): string {

@@ -4,6 +4,7 @@
 //   2. Einmal je Arbeitsbereich. Im Ruhemodus, ohne Vertrauen und abgeschaltet draengt sie sich nicht auf.
 //   3. Bis zum Klick verlaesst kein Dateiname und kein Commit den Rechner. Danach gehen genau die gezeigten
 //      Lektionen an den eingestellten Server, jede einmal.
+//   4. Der Repo X-Ray liest 100 Commits, ohne Schluessel und ohne eine einzige Anfrage, und nur auf Befehl.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'child_process';
@@ -13,7 +14,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { heimordner } from './__fixtures__/fakeOs';
-import { ANSICHT, BEFEHL } from './repoInsightsAnsicht';
+import { VERTRAUEN_KNOPF } from './lib/vertrauen';
+import { ANSICHT, BEFEHL, XRAY_BEFEHL } from './repoInsightsAnsicht';
 
 vi.mock('vscode', () => import('./__fixtures__/fakeVscode'));
 vi.mock('os', async (original) => (await import('./__fixtures__/fakeOs')).fakeOs(await original()));
@@ -267,6 +269,89 @@ describe('Klick auf Speichern', () => {
     await warteBis(() => fake.zustand.aktiveDatei === path.join(projekt, DATEI), 'Datei offen');
     klicke({ cmd: 'schliessen' });
     expect(vorhanden()).toBe(false);
+  });
+});
+
+describe('Repo X-Ray', () => {
+  const OHNE_KARTE = { 'cachly.repoInsights': false };
+  const xray = async (fake: Fake) => { await fake.commands.executeCommand(XRAY_BEFEHL); await ruhe(); };
+
+  it('ohne Schluessel und ohne eine Anfrage: Der Befehl zeigt in der Karte, was in den letzten 30 Commits nicht mehr steht', async () => {
+    for (let i = 0; i < 30; i++) {
+      fs.writeFileSync(path.join(projekt, 'notizen.txt'), `${i}\n`);
+      git('add', '-A');
+      git('commit', '-q', '-m', `chore: ${i}`);
+    }
+    const { fake, geoeffnet } = await starte(OHNE_KARTE);
+    await fake.commands.executeCommand(BEFEHL);
+    expect(fake.zustand.meldungen.at(-1)!.text).toContain('no repeated fixes in the last 30 commits');
+    anfragen.length = 0;
+    await xray(fake);
+    expect(anfragen).toEqual([]);
+    expect(geoeffnet()).toEqual([[{ preserveFocus: false }]]);
+    const { webview, titel } = fake.webviewOeffnen(ANSICHT);
+    expect(titel()).toBe('Repo X-Ray');
+    expect(webview.html).toContain('1 recurring trouble spot found in your repo');
+    expect(webview.html).toContain('2 of the last 33 commits in');
+    expect(webview.html).toContain('sent nothing.');
+    // Von selbst kommt danach nichts mehr hinzu, auch nicht nach einer Minute.
+    await vi.advanceTimersByTimeAsync(60_000);
+    await ruhe();
+    expect(verraten()).toEqual([]);
+  });
+
+  it('gespeichert wird erst auf Klick, mit dem Projekt, aus dem die Commits stammen', async () => {
+    const { fake } = await starte({ ...VERBUNDEN, ...OHNE_KARTE });
+    await xray(fake);
+    const { webview, klicke } = fake.webviewOeffnen(ANSICHT);
+    expect(gelernt()).toEqual([]);
+    klicke({ cmd: 'verankern' });
+    await warteBis(() => webview.html.includes('Saved.'), 'gespeichert');
+    expect(gelernt()).toHaveLength(1);
+    expect(gelernt()[0]).toMatchObject({
+      topic: 'trouble-spot:src-checkout-zahlung-ts', file_paths: [DATEI],
+      what_worked: expect.stringContaining('was fixed 2 times in the last 3 commits') as string,
+      projekt: { id: expect.stringMatching(/^p_[0-9a-f]{16}$/) as string, name: path.basename(projekt) },
+    });
+  });
+
+  it('mehrere Ordner im Fenster: der erste mit einem Befund, und die Lektion traegt dessen Projekt', async () => {
+    const leer = fs.mkdtempSync(path.join(heim, 'leer-'));
+    fs.mkdirSync(path.join(leer, '.git'));
+    fs.writeFileSync(path.join(leer, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/acme/leer.git\n');
+    const { fake } = await starte({ ...VERBUNDEN, ...OHNE_KARTE });
+    fake.zustand.ordner = [leer, projekt];
+    await xray(fake);
+    const { webview, klicke } = fake.webviewOeffnen(ANSICHT);
+    klicke({ cmd: 'verankern' });
+    await warteBis(() => webview.html.includes('Saved.'), 'gespeichert');
+    expect(gelernt()[0]).toMatchObject({ projekt: { name: path.basename(projekt) } });
+  });
+
+  it('nichts doppelt repariert oder kein Git: eine Meldung, keine leere Karte', async () => {
+    fs.rmSync(path.join(projekt, '.git'), { recursive: true });
+    const { fake, vorhanden } = await starte(OHNE_KARTE);
+    await xray(fake);
+    expect(fake.zustand.meldungen.at(-1)!.text).toBe('🧠 cachly: no commits to read here. Repo X-Ray needs git and a folder with a Git repository.');
+    git('init', '-q');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'fix: once');
+    await xray(fake);
+    expect(fake.zustand.meldungen.at(-1)!.text).toBe('🧠 cachly: no file was fixed twice in the last 1 commit. Read on this computer, nothing was sent.');
+    expect(vorhanden()).toBe(false);
+  });
+
+  it('ohne Vertrauen liest er nichts und sagt, was fehlt', async () => {
+    const { fake, vorhanden } = await starte({}, false);
+    fake.zustand.meldungen.length = 0;
+    await xray(fake);
+    expect(fake.zustand.meldungen.map((m) => m.knoepfe)).toEqual([[VERTRAUEN_KNOPF]]);
+    expect(vorhanden()).toBe(false);
+    expect(anfragen).toEqual([]);
+  });
+
+  it('steht in der Befehlspalette', () => {
+    expect(PAKET.contributes.commands).toContainEqual({ command: XRAY_BEFEHL, title: 'Cachly: Repo X-Ray (no account)' });
   });
 });
 

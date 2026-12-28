@@ -1,5 +1,8 @@
 // Pure, vscode-free view models for the Activity Bar Sidebar (Wave 2).
 
+import type { Getrennt, ProjektStempel } from './projektBereich';
+import { ausgeblendet } from './quittung';
+
 export interface SidebarLesson {
   topic: string;
   outcome: string;
@@ -8,6 +11,10 @@ export interface SidebarLesson {
   whatWorked: string;
   author?: string;
   ts?: string;
+  /** Names as in the API: this is what lib/projektBereich.ts reads to tell projects apart. */
+  tags?: string[];
+  file_paths?: string[];
+  projekt?: ProjektStempel;
 }
 
 export interface SidebarNode {
@@ -55,10 +62,23 @@ export function matchLessonsForFile(
   });
 }
 
+/** One line for lessons of other projects: counted, not listed. The Lessons view always shows every project. */
+export function otherProjectsNode(id: string, label: string): SidebarNode {
+  return {
+    id,
+    label,
+    description: 'show all lessons',
+    tooltip: 'Learned in other projects, so they may not hold here. Click to see every lesson in this Brain.',
+    commandId: 'cachly.showLessons',
+    icon: 'circle',
+  };
+}
+
 export function buildFileSidebarNodes(
   activeRelPath: string | undefined,
   lessons: SidebarLesson[],
   auditCount: number,
+  trenne: (hits: SidebarLesson[]) => Getrennt<SidebarLesson> = (hier) => ({ hier, woanders: new Map() }),
 ): SidebarNode[] {
   const nodes: SidebarNode[] = [];
   if (auditCount > 0) {
@@ -79,7 +99,7 @@ export function buildFileSidebarNodes(
     });
     return nodes;
   }
-  const hits = matchLessonsForFile(activeRelPath, lessons);
+  const { hier: hits, woanders } = trenne(matchLessonsForFile(activeRelPath, lessons));
   if (hits.length === 0) {
     nodes.push({
       id: 'no-hits',
@@ -88,7 +108,6 @@ export function buildFileSidebarNodes(
       commandId: 'cachly.saveLesson',
       icon: 'sparkle',
     });
-    return nodes;
   }
   for (const l of hits.slice(0, 12)) {
     const who = l.author ? ` · @${l.author}` : '';
@@ -100,6 +119,9 @@ export function buildFileSidebarNodes(
       commandId: 'cachly.showLessons',
       icon: severityIcon(l.severity, l.outcome),
     });
+  }
+  if (woanders.size > 0) {
+    nodes.push(otherProjectsNode('file-other-projects', ausgeblendet(woanders)));
   }
   return nodes;
 }

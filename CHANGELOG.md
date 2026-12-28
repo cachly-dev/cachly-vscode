@@ -2,15 +2,30 @@
 
 ---
 
-## [Unreleased]
+## [0.14.8] - 2026-12-28
+
+### Security
+
+- **Text from others stays plain text in messages.** VS Code turns `[text](command:...)` inside a message into a link that runs a command when you click it. Lessons and inbox messages are written by everyone who can write to your Brain, and their text was shown as it came. Now it can no longer become a link. The same goes for compiler errors and file names from the project.
 
 ### New
 
 - **Repo Insights: the first start in a Git project now shows something about your project.** The extension reads the last 30 commits on your computer and shows once which files were fixed again and again, for example "3 recurring trouble spots found in your repo". One click saves them as lessons in your Brain, and the card shows the exact text first. The scan needs no sign-in and no network, and its result leaves your computer only if you click. While the card is open, the setup message waits until the next start. `Cachly: Show Repo Insights` brings the card back, the setting `cachly.repoInsights` turns it off.
+- **`Cachly: Repo X-Ray (no account)`** reads the last 100 commits on your computer and shows up to five files that were fixed again and again. It counts exactly like `npx -y @cachly-dev/mcp-server@latest xray` in a terminal. It needs Git, but no key and no Node.js, and it sends nothing until you click Save.
+- **You see when your Brain helps.** When your AI brings back a lesson, the status bar says so for ten seconds, for example `cachly: brought back 3 lessons (docker:layer-cache +2)`. The extension reads this from the recall counters of your 50 most used lessons at each refresh, every 5 minutes by default. A recall by a teammate counts too.
+- **One hint, once.** The message after your first setup, or a message at your first hit, has a button "Open Brain panel". It comes once per installation, whichever happens first: not again in a second window, not together with the Repo Insights card, the setup message or the welcome message, and not by itself in `cachly.quietMode`.
+- **Lessons of other projects stay out at your files.** With one Brain for several projects, lessons of all of them turned up there. Lessons you save in VS Code now carry the Git project they were learned in. "For This File", CodeLens, the warning when you open a file, "Recall Lessons for This File", Project Memory and `@cachly` leave out lessons of other projects and say how many, for example `2 of other projects kept out (shop 2)`. A lesson is left out only with proof, by the same rule as in the cachly MCP server 0.14.85. `Cachly: Show Lessons` always lists every project, and `@cachly scope=all <question>` searches all of them. Not separated yet: the rule files for Copilot and Cursor (`cachly.regelwissen`), because the server writes that text.
+
+### Changed
+
+- **The status bar shows only what was counted,** for example `Brain: 65 lessons · 12/500 recalls`. A number that is still zero is left out. The tooltip says in one sentence what the numbers mean, and names your project when lessons of other projects are left out.
+- **One click opens the Brain panel at once,** with the last known numbers. Before, nothing happened until the server had answered.
+- **Setup ends with one message.** With GitHub or a test Brain it used to be two.
 
 ### Fixed
 
 - **Lessons you saved before signing in reach your Brain right after setup.** Before, they could wait up to five minutes.
+- **Unlimited plans: recalls are labeled "this month".** The Brain panel called them "all-time", but the server counts them per month.
 
 ---
 
