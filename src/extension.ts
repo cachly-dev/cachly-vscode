@@ -88,6 +88,7 @@ import { abrufStand, ausgeblendet, istPost, LISTE_MAX, quittungsZeile, zurueckSe
 import { statusErklaerung, statusText, type StatusBereich } from './lib/statusZeile';
 import { hinweisKam, nimmHinweis, PANEL_KNOPF } from './lib/panelHinweis';
 import { ohneLinks } from './lib/meldungstext';
+import { saeubere, saeubereWerte } from './lib/geheimnisWache';
 
 interface TopLesson {
   topic: string;
@@ -204,7 +205,7 @@ function enqueueOfflineLesson(lesson: OfflineLesson): void {
   if (!extensionContext) return;
   const queue = extensionContext.globalState.get<OfflineLesson[]>(OFFLINE_QUEUE_KEY, []);
   // Cap at 500 lessons to avoid unbounded growth
-  queue.push(lesson);
+  queue.push(saeubereWerte(lesson).wert);
   if (queue.length > 500) queue.splice(0, queue.length - 500);
   void extensionContext.globalState.update(OFFLINE_QUEUE_KEY, queue);
 }
@@ -551,7 +552,7 @@ function adresseUnbrauchbar(gefragt = true): boolean {
     // Ausdruecklich eingetragen heisst entschieden: Dann zaehlt das Projekt nicht mehr.
     if (wahl === CLOUD_KNOPF) {
       void config.update('apiUrl', DEFAULT_API_URL, vscode.ConfigurationTarget.Global)
-        .then(uebernimmNeueAdresse, (e: Error) => void vscode.window.showErrorMessage(`🧠 cachly: ${e.message}`));
+        .then(uebernimmNeueAdresse, (e: Error) => void vscode.window.showErrorMessage(saeubere(`🧠 cachly: ${e.message}`)));
     }
   });
   return true;
@@ -580,7 +581,7 @@ function log(message: string, ...details: unknown[]): void {
       typeof d === 'string' ? d : (() => { try { return JSON.stringify(d); } catch { return String(d); } })(),
     ).join(' ');
   }
-  getOutputChannel().appendLine(line);
+  getOutputChannel().appendLine(saeubere(line));
 }
 
 // VS Code's .vscode/settings.json is JSONC. parseJsonc (from ./lib/config) is
@@ -1731,7 +1732,7 @@ async function runBrainDoctor(): Promise<void> {
     checks.push({ label: 'Instance id', ok: true, detail: instanceId });
   }
 
-  ch.appendLine(`  base URL: ${server.art === 'unbrauchbar' ? 'not usable' : baseUrl}`);
+  ch.appendLine(saeubere(`  base URL: ${server.art === 'unbrauchbar' ? 'not usable' : baseUrl}`));
   ch.appendLine('');
   if (server.art === 'unbrauchbar') {
     checks.push({ label: 'Server address', ok: false, detail: adressHinweis(server.grund) });
@@ -1779,7 +1780,7 @@ async function runBrainDoctor(): Promise<void> {
 
   // Report
   for (const c of checks) {
-    ch.appendLine(`  ${c.ok ? '✓' : '✗'}  ${c.label}: ${c.detail}`);
+    ch.appendLine(saeubere(`  ${c.ok ? '✓' : '✗'}  ${c.label}: ${c.detail}`));
   }
   ch.appendLine('═══════════════════════════════════════════════');
 
@@ -1876,19 +1877,20 @@ function registerChatParticipant(context: vscode.ExtensionContext): void {
         return {};
       }
       try {
-        const topic = prompt.slice(0, 60);
+        const lektion = saeubere(prompt);
+        const topic = lektion.slice(0, 60);
         await apiPost(`${baseUrl}/api/v1/instances/${instanceId}/learn`, apiKey, {
           topic,
           outcome: 'success',
-          what_worked: prompt,
+          what_worked: lektion,
           source: 'vscode-chat',
           ...stempel({ topic }),
         });
-        stream.markdown(`✓ Saved to your Brain: _${prompt}_`);
+        stream.markdown(`✓ Saved to your Brain: _${lektion}_`);
       } catch (e) {
         const warum = istLektionAbgelehnt(e) ? abweisungText(e)
           : istNurLesen(e) ? 'the access of this key has ended. Reading still works, saving needs a free account or a new sign-in (run "Cachly: Link Account").'
-          : (e as Error).message;
+          : saeubere((e as Error).message);
         stream.markdown(`✗ Couldn't save: ${warum}`);
       }
       return {};
@@ -1953,7 +1955,7 @@ function registerChatParticipant(context: vscode.ExtensionContext): void {
       recordAmbientInjection(estimateTokens(injectedText), lessons.length);
       void updateStatusBar(true);
     } catch (e) {
-      stream.markdown(`✗ Recall failed: ${(e as Error).message}`);
+      stream.markdown(saeubere(`✗ Recall failed: ${(e as Error).message}`));
     }
     return {};
   };
@@ -2015,7 +2017,7 @@ async function captureWipContext(doc: vscode.TextDocument) {
   if (!isValidApiKey(apiKey) || !instanceId) return;
   const fileName = doc.uri.path.split('/').pop() ?? doc.uri.path;
   if (!fileName || capturedContextFiles.has(fileName)) return;
-  const firstLine = (doc.lineCount > 0 ? doc.lineAt(0).text : '').trim().slice(0, 80);
+  const firstLine = saeubere(doc.lineCount > 0 ? doc.lineAt(0).text : '').trim().slice(0, 80);
   const content = `EDITING ${fileName}${firstLine ? ` — ${firstLine}` : ''} (${doc.languageId})`;
   try {
     await apiPost(`${baseUrl}/api/v1/instances/${instanceId}/context`, apiKey, {
@@ -2036,6 +2038,8 @@ async function captureWipContext(doc: vscode.TextDocument) {
 //   manual  – full 3-step form (topic → description → outcome)
 
 async function saveLessonCommand(prefillTopic?: string, prefillWhatWorked?: string) {
+  if (prefillTopic) prefillTopic = saeubere(prefillTopic);
+  if (prefillWhatWorked) prefillWhatWorked = saeubere(prefillWhatWorked);
   const config = vscode.workspace.getConfiguration('cachly');
   const apiKey = config.get<string>('apiKey', '');
   const instanceId = await getEffectiveInstanceId();
@@ -2043,7 +2047,8 @@ async function saveLessonCommand(prefillTopic?: string, prefillWhatWorked?: stri
   const saveMode = config.get<string>('lessonSaveMode', 'confirm');
 
   // ── Helper: persist a lesson (online first, offline fallback) ─────────────
-  const persistLesson = async (topic: string, whatWorked: string, outcome: string) => {
+  const persistLesson = async (roherTopic: string, whatWorked: string, outcome: string) => {
+    const topic = saeubere(roherTopic); // steht in Meldungen
     const source = prefillTopic ? 'vscode-ambient' : 'vscode-manual';
     const authorName = config.get<string>('authorName', '');
     const herkunft = stempel({ topic });
@@ -2267,10 +2272,11 @@ async function handleClsDiagnosticsChange(e: vscode.DiagnosticChangeEvent) {
       const codeStr = diag.code;
       const topic = `fix:${diag.languageId}${codeStr ? `-${codeStr}` : ''}`;
       const fileName = uriStr.split('/').pop() ?? uriStr;
-      const whatWorked = `Fixed "${diag.message.slice(0, 100)}" in ${fileName} after edit`;
+      const meldung = saeubere(diag.message); // vor dem Kuerzen
+      const whatWorked = `Fixed "${meldung.slice(0, 100)}" in ${fileName} after edit`;
       const lessonContext = codeStr
-        ? `${diag.source ?? diag.languageId} error ${codeStr}: ${diag.message.slice(0, 200)}`
-        : diag.message.slice(0, 200);
+        ? `${diag.source ?? diag.languageId} error ${codeStr}: ${meldung.slice(0, 200)}`
+        : meldung.slice(0, 200);
       const herkunft = stempel({ topic }, uri.scheme === 'file' ? uri.fsPath : undefined);
 
       try {
@@ -4278,10 +4284,16 @@ function apiGet(url: string, apiKey: string): Promise<unknown> {
   });
 }
 
+/**
+ * Jeder Rumpf mit dem Schluessel des Brains (Lektion, Kontext, Abfrage) geht durch die Wache
+ * (lib/geheimnisWache.ts): Zugangsdaten und versteckte Zeichen verlassen den Rechner nicht.
+ */
 function apiPost(url: string, apiKey: string, body: Record<string, unknown>): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const mod = transport(url);
-    const payload = JSON.stringify(body);
+    const sauber = saeubereWerte(body);
+    if (sauber.arten.length) log(`removed before sending: ${sauber.arten.join(', ')}`);
+    const payload = JSON.stringify(sauber.wert);
     const req = mod.request(url, {
       method: 'POST',
       headers: {
@@ -5023,7 +5035,8 @@ async function regelwissenAktualisieren(): Promise<void> {
       dateien,
     }) as { markdown?: unknown } | undefined;
     if (!res || typeof res.markdown !== 'string') return;
-    const ergebnis = schreibeRegelwissen(wurzel, res.markdown);
+    // Fremde Lektionen landen hier in Regeldateien: ohne versteckte Zeichen und ohne Zugangsdaten.
+    const ergebnis = schreibeRegelwissen(wurzel, saeubere(res.markdown));
     if (res.markdown.trim()) ergaenzeGitExclude(wurzel);
     if (!regelwissenGemeldet && Object.values(ergebnis).includes('geschrieben')) {
       regelwissenGemeldet = true;
@@ -5297,7 +5310,7 @@ async function recallForFileCommand(): Promise<void> {
         });
         void updateStatusBar(true);
       } catch (e) {
-        void vscode.window.showErrorMessage(`🧠 cachly: recall failed — ${(e as Error).message}`);
+        void vscode.window.showErrorMessage(saeubere(`🧠 cachly: recall failed — ${(e as Error).message}`));
       }
     },
   );
@@ -5911,7 +5924,8 @@ function explainRuleFindingCommand(ruleId?: unknown): void {
 
 async function saveSelectionAsLessonCommand(): Promise<void> {
   const editor = vscode.window.activeTextEditor;
-  const sel = editor && !editor.selection.isEmpty ? editor.document.getText(editor.selection).trim() : '';
+  // Vor dem Kuerzen auf 300 Zeichen saeubern.
+  const sel = editor && !editor.selection.isEmpty ? saeubere(editor.document.getText(editor.selection)).trim() : '';
   if (!sel) {
     await saveLessonCommand();
     return;
@@ -5944,7 +5958,7 @@ async function saveSelectionAsLessonCommand(): Promise<void> {
 
   const author = cfg.get<string>('authorName', '').trim() || undefined;
   const base = apiBaseUrl(cfg);
-  const cleanTopic = topic.trim();
+  const cleanTopic = saeubere(topic).trim();
   const cleanSummary = summary.trim();
   const herkunft = stempel({ topic: cleanTopic }, editor?.document.uri.scheme === 'file' ? editor.document.uri.fsPath : undefined);
   try {
@@ -5982,7 +5996,7 @@ async function saveSelectionAsLessonCommand(): Promise<void> {
     } else if (istNurLesen(err)) {
       meldeNurLesen(apiKey, queue.length);
     } else if (istAbgelehnt(err)) {
-      void vscode.window.showWarningMessage(`🧠 Server rejected save (${(err as Error).message}). Lesson kept offline (${queue.length} queued).`);
+      void vscode.window.showWarningMessage(saeubere(`🧠 Server rejected save (${(err as Error).message}). Lesson kept offline (${queue.length} queued).`));
     } else {
       void vscode.window.showInformationMessage(`🧠 Brain offline — lesson queued locally (${queue.length} pending sync).`);
     }
@@ -6035,7 +6049,7 @@ async function importFromGitCommand(): Promise<void> {
   child.on('error', (err) => {
     clearTimeout(timer);
     log('importFromGit spawn error', err.message);
-    void vscode.window.showWarningMessage(`Could not start Git history import: ${err.message}`);
+    void vscode.window.showWarningMessage(saeubere(`Could not start Git history import: ${err.message}`));
   });
   child.on('close', (code) => {
     clearTimeout(timer);

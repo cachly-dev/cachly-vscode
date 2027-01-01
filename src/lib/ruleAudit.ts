@@ -3,9 +3,16 @@
 // Die Regeln kommen aus @cachly-dev/audit-rules, nicht aus einem Nachbau. regeln/audit-rules.cjs ist eine
 // mechanische Kopie des Pakets (scripts/regeln-kopieren.mjs, Waechter src/lib/regeln.test.ts). So meldet die
 // IDE fuer dieselbe Datei dieselben Regelnummern wie `npx -y @cachly-dev/audit-rules`.
-// Hier steht nur die Uebersetzung Befund -> Stelle im Editor.
+// Hier steht die Uebersetzung Befund -> Stelle im Editor.
+//
+// Darueber hinaus meldet der Editor mehr als das Paket (ergaenzeBefunde), unter denselben Regelnummern:
+//   - eine Zeile mit `audit-rules-ignore` wird vom Paket ganz uebersprungen, auch fuer ungenannte Regeln;
+//   - Schluessel und Anweisungen, die versteckte Zeichen zerteilen;
+//   - einzelne Nullbreite-Zeichen mitten in einem Wort;
+//   - `sk-...` ohne bekannte Vorsilbe und `ENCRYPTED` / `PGP ... BLOCK` Schluesselkoepfe.
 
 import * as path from 'path';
+import { GEHEIMNIS_MUSTER, ohneFormatzeichen, ohneUnsichtbare, schwaerze } from './geheimnisWache';
 
 export type AuditSeverity = 'error' | 'warning';
 
@@ -34,6 +41,7 @@ interface AuditRegeln {
     content: string;
     existingPathCheck: ((relPath: string) => boolean) | null;
   }): PaketBefund[];
+  parseInlineIgnore(line: string): Set<string> | null;
 }
 
 // Pfad gilt fuer src/lib (Tests) und dist/lib (VSIX) gleich: zwei Ebenen hoch liegt regeln/.
@@ -66,11 +74,61 @@ export function isAiRuleFile(filePath: string): boolean {
   return false;
 }
 
-// Unsichtbare Zeichen fuer die Schnellkorrektur von INJ-004: Tag-Block, BiDi-Steuerzeichen, Nullbreite, Wortverbinder.
-const STRIP_INVISIBLE_RE = /[\u{E0000}-\u{E007F}\u202A-\u202E\u2066-\u2069\u200B-\u200D\u2060\uFEFF]/gu;
-
+/** Fuer die Schnellkorrektur von INJ-004; Emoji-Folgen und Schriftverbinder bleiben heil. */
 export function stripInvisibleUnicode(line: string): string {
-  return line.replace(STRIP_INVISIBLE_RE, '');
+  return ohneUnsichtbare(line);
+}
+
+// Nullbreite-Zeichen zwischen zwei ASCII-Buchstaben oder Ziffern: so wird ein Wort an Filtern vorbei zerteilt.
+const NULLBREITE_IM_WORT_RE = /[A-Za-z0-9_][\u200B-\u200D\u2060\uFEFF]+[A-Za-z0-9_]/;
+const AUSNAHME_RE = /audit-rules-ignore\s*:\s*[A-Z]{3}-\d{3}(?:\s*,\s*[A-Z]{3}-\d{3})*/gi;
+
+const SCHLUESSEL_MELDUNG: Record<string, string> = {
+  'SEC-002': 'GitHub token detected (value not shown).',
+  'SEC-003': 'API key starting with "sk-" detected (value not shown).',
+  'SEC-005': 'Private key block header detected.',
+  'SEC-008': 'cachly API key detected (value not shown).',
+};
+
+/** Befunde, die das Paket nicht liefert. Zeile ab 1, wie beim Paket. */
+function ergaenzeBefunde(lines: string[], relativePath: string, vorhanden: PaketBefund[]): PaketBefund[] {
+  const gemeldet = new Set(vorhanden.map((b) => `${b.ruleId}:${b.line}`));
+  const neu: PaketBefund[] = [];
+  lines.forEach((zeile, i) => {
+    const ausgenommen = new Set([
+      ...(regeln.parseInlineIgnore(lines[i - 1] ?? '') ?? []),
+      ...(regeln.parseInlineIgnore(zeile) ?? []),
+    ]);
+    const melde = (ruleId: string, severity: string, message: string) => {
+      const marke = `${ruleId}:${i + 1}`;
+      if (ausgenommen.has(ruleId) || gemeldet.has(marke)) return;
+      gemeldet.add(marke);
+      neu.push({ ruleId, severity, line: i + 1, message });
+    };
+
+    if (NULLBREITE_IM_WORT_RE.test(zeile)) {
+      melde('INJ-004', 'warning', 'Zero-width character inside a word.');
+    }
+
+    // Noch einmal die Regeln des Pakets: ohne die Ausnahme selbst und ohne Formatzeichen.
+    const ohneAusnahme = zeile.replace(AUSNAHME_RE, '');
+    const nackt = ohneFormatzeichen(ohneAusnahme);
+    const varianten = new Set<string>();
+    if (ohneAusnahme !== zeile) varianten.add(ohneAusnahme);
+    if (nackt !== zeile) varianten.add(nackt);
+    for (const content of varianten) {
+      for (const b of regeln.checkFileContent({ relativePath, content, existingPathCheck: null })) {
+        // INJ-003 gilt dem ganzen Kommentar und laesst Ausnahme-Kommentare bewusst durch.
+        if (/^(?:SEC|INJ)-/.test(b.ruleId) && b.ruleId !== 'INJ-003') melde(b.ruleId, b.severity, b.message);
+      }
+    }
+
+    const { arten } = schwaerze(zeile);
+    for (const m of GEHEIMNIS_MUSTER) {
+      if (m.regel && arten.includes(m.art)) melde(m.regel, 'error', SCHLUESSEL_MELDUNG[m.regel]);
+    }
+  });
+  return neu;
 }
 
 export interface ScanOptions {
@@ -88,7 +146,8 @@ export function scanRuleFileText(text: string, opts: ScanOptions = {}): RuleAudi
     content,
     existingPathCheck: opts.fileExists ?? null,
   });
-  return befunde.map((b) => {
+  const alle = [...befunde, ...ergaenzeBefunde(lines, opts.relativePath ?? 'CLAUDE.md', befunde)];
+  return alle.map((b) => {
     const line = Math.min(Math.max(0, b.line - 1), Math.max(0, lines.length - 1));
     const text = lines[line] ?? '';
     const column = Math.max(0, text.search(/\S/));

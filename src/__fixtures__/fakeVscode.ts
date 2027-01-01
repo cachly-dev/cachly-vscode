@@ -50,6 +50,8 @@ function frischerZustand() {
   /** Einstellungen je Ordner (Stufe workspaceFolder), Schluessel: Ordnerpfad, dann `abschnitt.name`. */
   ordnerConfig: {} as Record<string, Record<string, unknown>>,
   meldungen: [] as Meldung[],
+  /** Zeilen im Ausgabekanal "Cachly Brain" (window.createOutputChannel). */
+  ausgabe: [] as string[],
   /** Antwort auf eine Meldung mit Knoepfen: Funktion (Text, Knoepfe) -> Knopf oder undefined. */
   antwort: (_text: string, _knoepfe: string[]): string | undefined => undefined,
   statusEintraege: [] as Statuseintrag[],
@@ -330,7 +332,7 @@ export const window = {
     await fs.promises.access(u.fsPath);
     zustand.aktiveDatei = u.fsPath;
   },
-  createOutputChannel: () => ({ appendLine: () => undefined, show: () => undefined, dispose: () => undefined }),
+  createOutputChannel: () => ({ appendLine: (zeile: string) => { zustand.ausgabe.push(zeile); }, show: () => undefined, dispose: () => undefined }),
   createStatusBarItem(): Statuseintrag & { show(): void; hide(): void; dispose(): void } {
     const e: Statuseintrag = { text: '', sichtbar: false, entsorgt: false };
     zustand.statusEintraege.push(e);

@@ -1539,3 +1539,72 @@ describe('Fenster ohne Ordner: einmaliger Hinweis', () => {
     zweiter.ext.deactivate();
   });
 });
+
+describe('Zugangsdaten und versteckte Zeichen verlassen den Rechner nicht', () => {
+  type Zustandsspeicher = { get(k: string, d?: unknown): unknown; update(k: string, v: unknown): Promise<void> };
+  const GITHUB = `gh${'p'}_Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4z0123`;
+  const PEM = '-----BEGIN ' + 'RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----';
+  const ROH = `rotate ${GITHUB}\u202E and ${ANDERER_KEY}0123\n${PEM}`;
+  const lernen = () => anfragen.filter((a) => a.methode === 'POST' && a.url === `/api/v1/instances/${INSTANZ}/learn`);
+
+  async function aufbau() {
+    const { fake, ext } = await lade();
+    fake.zustand.config['cachly.apiKey'] = LIVE_KEY;
+    fake.zustand.config['cachly.instanceId'] = INSTANZ;
+    fake.zustand.config['cachly.lessonSaveMode'] = 'auto';
+    const ctx = kontext() as unknown as { globalState: Zustandsspeicher };
+    ext.activate(ctx as never);
+    await vi.advanceTimersByTimeAsync(0);
+    anfragen.length = 0;
+    return { fake, ext, ctx };
+  }
+
+  function nichtsDavon(text: string): void {
+    for (const stueck of [GITHUB, ANDERER_KEY, 'MIIEowIBAAKCAQEA', '\u202E']) expect(text).not.toContain(stueck);
+  }
+
+  it('Speichern: Anfrage, Warteschlange, Meldungen und Ausgabekanal sind sauber', async () => {
+    lernenNurLesen402 = true; // die Lektion bleibt liegen: so ist auch die Warteschlange zu sehen
+    const { fake, ext, ctx } = await aufbau();
+    fake.zustand.meldungen.length = 0;
+
+    await fake.commands.executeCommand('cachly.saveLesson', `deploy:${GITHUB}`, ROH);
+    await warteBis(() => fake.zustand.meldungen.some((m) => m.text.includes('Lesson kept')), 'Meldung');
+
+    expect(lernen().length).toBeGreaterThanOrEqual(1);
+    for (const a of lernen()) {
+      nichtsDavon(a.body!);
+      expect(a.body).toContain('[REDACTED]');
+    }
+    const schlange = JSON.stringify(ctx.globalState.get('cachly.offlineLessonQueue'));
+    expect(schlange).toContain('[REDACTED]');
+    nichtsDavon(schlange);
+    nichtsDavon(JSON.stringify(fake.zustand.meldungen));
+    nichtsDavon(fake.zustand.ausgabe.join('\n'));
+    ext.deactivate();
+  });
+
+  it('auch eine Warteschlange aus einer frueheren Fassung geht sauber hinaus', async () => {
+    const { fake, ext, ctx } = await aufbau();
+    await ctx.globalState.update('cachly.offlineLessonQueue', [
+      { topic: 't1', outcome: 'success', what_worked: ROH, commands: [`T=${GITHUB}`], source: 'vscode-manual', savedAt: 1 },
+    ]);
+    await ext.flushOfflineQueue();
+    await warteBis(() => lernen().length > 0, 'Senden');
+    for (const a of lernen()) nichtsDavon(a.body!);
+    expect(fake.zustand.ausgabe.some((z) => z.includes('removed before sending'))).toBe(true);
+    nichtsDavon(fake.zustand.ausgabe.join('\n'));
+    ext.deactivate();
+  });
+
+  it('Auswahl speichern: ein Schluessel an der Kuerzungsgrenze (300 Zeichen) geht auch nicht halb hinaus', async () => {
+    const { fake, ext } = await aufbau();
+    fake.zustand.auswahl = `${'x '.repeat(140)}${GITHUB}`;
+    fake.zustand.aktiveDatei = '/tmp/deploy.ts';
+    fake.zustand.eingabe = (wert) => wert;
+    await fake.commands.executeCommand('cachly.saveSelectionAsLesson');
+    await warteBis(() => lernen().length > 0, 'Senden');
+    expect(lernen()[0].body).not.toContain(GITHUB.slice(0, 10));
+    ext.deactivate();
+  });
+});

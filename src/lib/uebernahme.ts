@@ -20,6 +20,7 @@
 // Account" in so einem Ordner wuerde sonst das Brain des Fremden in dein
 // Konto ziehen.
 
+import { saeubere } from './geheimnisWache';
 import { leseServerAdresse, type AdressGrund } from './serverAdresse';
 
 export const KEYCLOAK_BASIS = 'https://auth.cachly.dev/realms/cachly/protocol/openid-connect';
@@ -235,6 +236,10 @@ export function erfolgsText(a: UebernahmeAntwort, bestaetigt: boolean): string {
 }
 
 export function fehlerText(e: unknown): string {
+  return saeubere(rohFehlerText(e));
+}
+
+function rohFehlerText(e: unknown): string {
   if (!(e instanceof UebernahmeFehler)) {
     return `The Brain was not moved: ${(e as Error)?.message ?? String(e)}. Nothing was changed.`;
   }

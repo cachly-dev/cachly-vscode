@@ -1,3 +1,5 @@
+import { saeubere } from './geheimnisWache';
+
 /**
  * HTTP 409 auf POST /instances/:id/learn ist eine endgueltige Absage der API (ab MCP 0.14.16):
  *   - topic_exists_team:        das Thema ist schon eine Team-Lektion (privat gespeichert werden soll)
@@ -16,5 +18,5 @@ export function istLektionAbgelehnt(e: unknown): boolean {
 export function abweisungText(e: unknown): string {
   const body = e && typeof e === 'object' ? (e as { body?: unknown }).body : undefined;
   const text = body && typeof body === 'object' ? (body as { error?: unknown }).error : undefined;
-  return typeof text === 'string' && text.trim() ? text.trim() : 'The server did not accept this lesson because another writer already stored one under this topic.';
+  return typeof text === 'string' && text.trim() ? saeubere(text).trim() : 'The server did not accept this lesson because another writer already stored one under this topic.';
 }

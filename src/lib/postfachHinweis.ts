@@ -16,6 +16,7 @@
  * Rein und ohne `vscode`: extension.ts liefert Abruf, Anzeige und Zwischenablage.
  */
 import { createHash } from 'crypto';
+import { saeubere } from './geheimnisWache';
 import { ohneLinks } from './meldungstext';
 
 /** Abruf je Fenster: einmal pro Minute (Abnahme B6: Hinweis <= 75 s nach dem Senden). */
@@ -151,7 +152,7 @@ export function istUebergabe(n: PostfachNachricht): boolean {
 
 /** Zeile fuer den Hinweis: Absender und der Anfang der Bitte. */
 export function hinweisText(n: PostfachNachricht, an: string): string {
-  const text = einzeilig(n.what_worked ?? '');
+  const text = einzeilig(saeubere(n.what_worked ?? '')); // vor dem Kuerzen
   const vorschau = text.length > POSTFACH_VORSCHAU_ZEICHEN ? `${text.slice(0, POSTFACH_VORSCHAU_ZEICHEN)}…` : text;
   return ohneLinks(`📬 New ${istUebergabe(n) ? 'handoff' : 'message'} from ${absenderVon(n)} for ${an}${vorschau ? `: ${vorschau}` : ''}`);
 }
